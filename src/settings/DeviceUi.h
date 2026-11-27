@@ -60,7 +60,7 @@ int signalBars(int rssi);
 
 // --- Pages, and what lies on them
 
-enum class Page { Main, Wifi, WifiPassword, Mqtt, Display, TestPattern, Pin };
+enum class Page { Main, Wifi, WifiPassword, Mqtt, MqttField, Display, TestPattern, Pin };
 
 enum class ItemKind {
   Title,   // a page's heading
@@ -170,11 +170,14 @@ struct MqttForm {
   std::string port = "1883";
   std::string user;
   std::string password;
-  bool tls = false;
-  bool more = false;  // user, password and TLS shown
+  // No TLS: a board has no TLS client, and offering mqtts:// that then talks
+  // in the clear is what #70 took out of the old setup page (2026-10-14).
+  bool more = false;  // user and password shown
   std::string message;  // «Could not connect …», after a Save that failed
 };
 
+// A field's name on the page («Host», «Port», «User», «Password»).
+const char* fieldName(MqttField field);
 // The bounds a field's keyboard takes: a port is 1 to 5 characters.
 textfield::Bounds fieldBounds(MqttField field);
 // What the keyboard opens with for a field, and where its text goes back.

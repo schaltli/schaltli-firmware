@@ -357,6 +357,15 @@ const keyboard::Key* keyOf(const keyboard::State& state, int index, int width, i
 
 // --- The MQTT page
 
+const char* fieldName(MqttField field) {
+  switch (field) {
+    case MqttField::Host: return "Host";
+    case MqttField::Port: return "Port";
+    case MqttField::User: return "User";
+    default: return "Password";
+  }
+}
+
 textfield::Bounds fieldBounds(MqttField field) {
   switch (field) {
     case MqttField::Host: return textfield::bounds(1, 128);
@@ -423,10 +432,6 @@ std::vector<Item> layoutMqtt(const MqttForm& form, int width, int height, bool r
   if (form.more) {
     field(MqttField::User, "User", form.user, false);
     field(MqttField::Password, "Password", form.password, true);
-    Item tls = make(ItemKind::Choice, Action::NextChoice, 0, a.x, y, a.w, row, "TLS");
-    tls.detail = form.tls ? "On" : "Off";
-    out.push_back(tls);
-    y += row;
   }
   if (!form.message.empty()) {
     Item m = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u, form.message);
@@ -643,6 +648,7 @@ const char* pageName(Page page) {
     case Page::Wifi: return "wifi";
     case Page::WifiPassword: return "wifi-password";
     case Page::Mqtt: return "mqtt";
+    case Page::MqttField: return "mqtt-field";
     case Page::Display: return "display";
     case Page::TestPattern: return "test-pattern";
     case Page::Pin: return "pin";

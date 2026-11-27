@@ -28,6 +28,10 @@ public:
    * @param password Password for authentication (optional)
    */
   void configure(const String& host, uint16_t port, const String& username = "", const String& password = "") override;
+  // Another broker at once, without a restart (the device settings,
+  // designer docs/2026-11-18-device-settings.md decision 3): the old
+  // connection closed, the new one tried now. An empty host: none at all.
+  void reconfigure(const String& host, uint16_t port, const String& username = "", const String& password = "");
   
   /**
    * Set the callback for receiving messages

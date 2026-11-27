@@ -277,6 +277,13 @@ static bool wifiTrying = false;
 static unsigned long wifiTryMs = 0;
 static String wifiTrySsid, wifiTryPass;
 static const unsigned long WIFI_TRY_MS = 20000;
+// The MQTT page: its form, the field being typed, and a broker being tried.
+static deviceui::MqttForm mqttForm;
+static deviceui::MqttField mqttField = deviceui::MqttField::Host;
+static keyboard::State mqttKeys;
+static bool mqttTrying = false;
+static unsigned long mqttTryMs = 0;
+static const unsigned long MQTT_TRY_MS = 10000;
 
 // Shows the loaded project in the wanted variant. Swapped here, drawn by the
 // loop: a change asks for a whole screen (pendingTopicOverflow), because
@@ -1118,6 +1125,11 @@ static std::vector<deviceui::Item> settingsLayout()
     return deviceui::layoutWifi(wifiPage, PANEL_W, PANEL_H, false);
   case deviceui::Page::WifiPassword:
     return deviceui::layoutKeyboard(wifiKeys, "Password for " + wifiPick.ssid, false, PANEL_W, PANEL_H, false);
+  case deviceui::Page::Mqtt:
+    return deviceui::layoutMqtt(mqttForm, PANEL_W, PANEL_H, false);
+  case deviceui::Page::MqttField:
+    return deviceui::layoutKeyboard(mqttKeys, deviceui::fieldName(mqttField), mqttField == deviceui::MqttField::Password,
+                                    PANEL_W, PANEL_H, false);
   default:
     settingsPage = deviceui::Page::Main;
     return deviceui::layoutMain(st, PANEL_W, PANEL_H, false);
@@ -1234,6 +1246,71 @@ static void wifiPollTry()
   drawSettings();
 }
 
+// --- The MQTT page (tasks/device-settings-todo.md F6)
+
+static void mqttOpen()
+{
+  WiFiCredentials creds;
+  configStorage.loadWiFiCredentials(creds);
+  mqttForm = deviceui::MqttForm();
+  mqttForm.host = creds.mqttHost.c_str();
+  mqttForm.port = std::to_string(creds.mqttPort > 0 ? creds.mqttPort : 1883);
+  mqttForm.user = creds.mqttUsername.c_str();
+  mqttForm.password = creds.mqttPassword.c_str();
+  settingsPage = deviceui::Page::Mqtt;
+}
+
+static void mqttTry()
+{
+  mqttTrying = true;
+  mqttTryMs = millis();
+  const String host = mqttForm.host.c_str();
+  const uint16_t port = (uint16_t)atoi(mqttForm.port.c_str());
+  mqttForm.message = "Connecting to " + mqttForm.host + ":" + mqttForm.port + "...";
+  drawSettings();
+  Serial.printf("[settings] mqtt: trying %s:%u\n", host.c_str(), (unsigned)port);
+  mqttClient.reconfigure(host, port, mqttForm.user.c_str(), mqttForm.password.c_str());
+}
+
+// Connected: saved, brokerHost the new one, the project's topics subscribed
+// again. Not in time: the old broker back, the page says so.
+static void mqttPollTry()
+{
+  if (!mqttTrying) return;
+  lastHumanInputMs = millis();  // someone waits for the answer
+  if (mqttClient.isConnected())
+  {
+    mqttTrying = false;
+    WiFiCredentials creds;
+    configStorage.loadWiFiCredentials(creds);
+    creds.mqttProtocol = "mqtt://";
+    creds.mqttHost = mqttForm.host.c_str();
+    creds.mqttPort = atoi(mqttForm.port.c_str());
+    creds.mqttUsername = mqttForm.user.c_str();
+    creds.mqttPassword = mqttForm.password.c_str();
+    configStorage.saveWiFiCredentials(creds);
+    brokerHost = creds.mqttHost;
+    brokerPort = (uint16_t)creds.mqttPort;
+    mqttDownSinceMs = 0;
+    topicsSubscribed = false;
+    mqttForm.message.clear();
+    lastTap = "settings mqtt: connected to " + brokerHost;
+    Serial.printf("[settings] mqtt: %s:%u connected, saved\n", brokerHost.c_str(), (unsigned)brokerPort);
+    settingsPage = deviceui::Page::Main;
+    drawSettings();
+    return;
+  }
+  if (millis() - mqttTryMs < MQTT_TRY_MS) return;
+  mqttTrying = false;
+  WiFiCredentials old;
+  configStorage.loadWiFiCredentials(old);
+  mqttClient.reconfigure(old.mqttHost, (uint16_t)old.mqttPort, old.mqttUsername, old.mqttPassword);
+  mqttForm.message = "Could not connect to " + mqttForm.host + ":" + mqttForm.port;
+  lastTap = String("settings mqtt: could not connect to ") + mqttForm.host.c_str();
+  Serial.printf("[settings] mqtt: %s did not connect - the old broker kept\n", mqttForm.host.c_str());
+  drawSettings();
+}
+
 static void settingsAct(const deviceui::Item &item)
 {
   lastTap = String("settings ") + deviceui::pageName(settingsPage) + ": " + item.label.c_str();
@@ -1279,7 +1356,36 @@ static void settingsAct(const deviceui::Item &item)
     settingsPage = deviceui::Page::WifiPassword;
     drawSettings();
     break;
+  case deviceui::Action::OpenMqtt:
+    mqttOpen();
+    drawSettings();
+    break;
+  case deviceui::Action::EditField:
+    if (mqttTrying) break;
+    mqttField = (deviceui::MqttField)item.index;
+    mqttKeys = deviceui::editField(mqttForm, mqttField, keyboard::Layout::EnUS);
+    keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), mqttKeys.layout);
+    settingsPage = deviceui::Page::MqttField;
+    drawSettings();
+    break;
+  case deviceui::Action::ToggleMore:
+    mqttForm.more = !mqttForm.more;
+    drawSettings();
+    break;
+  case deviceui::Action::Save:
+    if (!mqttTrying && deviceui::canSave(mqttForm)) mqttTry();
+    break;
   case deviceui::Action::KeyPress:
+    if (settingsPage == deviceui::Page::MqttField)
+    {
+      const keyboard::Key *key = deviceui::keyOf(mqttKeys, item.index, PANEL_W, PANEL_H, false);
+      if (key == nullptr) break;
+      const keyboard::Outcome outcome = keyboard::press(mqttKeys, *key);
+      if (outcome == keyboard::Outcome::Send) deviceui::takeField(mqttForm, mqttField, mqttKeys.text);
+      if (outcome != keyboard::Outcome::None) settingsPage = deviceui::Page::Mqtt;
+      drawSettings();
+      break;
+    }
   {
     const keyboard::Key *key = deviceui::keyOf(wifiKeys, item.index, PANEL_W, PANEL_H, false);
     if (key == nullptr) break;
@@ -1294,7 +1400,9 @@ static void settingsAct(const deviceui::Item &item)
     break;
   }
   case deviceui::Action::Back:
-    settingsPage = settingsPage == deviceui::Page::WifiPassword ? deviceui::Page::Wifi : deviceui::Page::Main;
+    settingsPage = settingsPage == deviceui::Page::WifiPassword ? deviceui::Page::Wifi
+                   : settingsPage == deviceui::Page::MqttField  ? deviceui::Page::Mqtt
+                                                                : deviceui::Page::Main;
     drawSettings();
     break;
   case deviceui::Action::OpenTestPattern:
@@ -1357,6 +1465,7 @@ static void settingsLoop()
   const unsigned long now = millis();
   wifiPollScan();
   wifiPollTry();
+  mqttPollTry();
   if (settingsPage == deviceui::Page::TestPattern)
   {
     testPatternLoop(now);
@@ -2000,15 +2109,19 @@ static void setupNetworking()
     return out;
   });
 
+  // Wired up with or without a broker: one entered in the settings later
+  // connects without a restart (designer docs/2026-11-18-device-settings.md
+  // decision 3).
   if (creds.mqttHost.isEmpty())
   {
-    Serial.println(BOARD_LOG "no broker configured - skipping MQTT");
-    return;
+    Serial.println(BOARD_LOG "no broker configured - the device settings show it");
   }
-
-  brokerHost = creds.mqttHost;
-  brokerPort = (uint16_t)creds.mqttPort;
-  mqttClient.configure(creds.mqttHost, (uint16_t)creds.mqttPort, creds.mqttUsername, creds.mqttPassword);
+  else
+  {
+    brokerHost = creds.mqttHost;
+    brokerPort = (uint16_t)creds.mqttPort;
+    mqttClient.configure(creds.mqttHost, (uint16_t)creds.mqttPort, creds.mqttUsername, creds.mqttPassword);
+  }
   deployManager.setPublishStatusHandler(
       [](const String &id, const String &state, const String &error, int percent) {
         protocol.publishDeployStatus(id, state, error, percent);
@@ -2063,6 +2176,7 @@ static void setupNetworking()
     if (projectLoader.isLoaded() && projectLoader.isLocalTopic(topic)) return;
     applyTopicValue(topic, payload);
   });
+  if (brokerHost.isEmpty()) return;
   mqttClient.connect();
   Serial.printf(BOARD_LOG "mqtt %s:%d as %s\n", creds.mqttHost.c_str(), creds.mqttPort,
                 mqttClient.getClientId().c_str());

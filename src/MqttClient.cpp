@@ -68,6 +68,14 @@ void MqttClient::configure(const String& host, uint16_t port, const String& user
   mqttClient_.setServer(host_.c_str(), port_);
 }
 
+void MqttClient::reconfigure(const String& host, uint16_t port, const String& username, const String& password) {
+  if (mqttClient_.connected()) mqttClient_.disconnect();
+  configure(host, port, username, password);
+  reconnectBackoffMs_ = RECONNECT_INTERVAL_MS;
+  lastReconnectAttempt_ = millis();
+  if (!host.isEmpty()) connect();
+}
+
 void MqttClient::setCallback(MessageCallback callback) {
   messageCallback_ = callback;
 }

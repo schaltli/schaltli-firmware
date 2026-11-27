@@ -284,7 +284,7 @@ void test_mqtt_form() {
     items = layoutMqtt(f, sc.w, sc.h, sc.round);
     checkLayout(items, sc);
     TEST_ASSERT_EQUAL_STRING("******", find(items, "Password")->detail.c_str());
-    TEST_ASSERT_NOT_NULL(find(items, "TLS"));
+    TEST_ASSERT_NULL(find(items, "TLS"));  // no TLS client on a board (#70)
     TEST_ASSERT_TRUE(find(items, "Could not connect to 192.168.1.10:1883")->tone == Tone::Alarm);
     TEST_ASSERT_NOT_NULL(find(items, "Less"));
     f.more = false;
