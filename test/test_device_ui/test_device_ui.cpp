@@ -191,6 +191,66 @@ void test_wifi_page_pages_through_a_long_list() {
   }
 }
 
+// --- The keyboard as a page
+
+// Types `text` by tapping keys found by their labels, through Shift and the
+// digits as a finger - or HIL over USB - would.
+static void typeByLabels(keyboard::State& st, const Screen& sc, const std::string& text) {
+  for (char ch : text) {
+    const std::string want(1, ch);
+    bool typed = false;
+    for (int attempt = 0; attempt < 4 && !typed; attempt++) {
+      const auto items = layoutKeyboard(st, "Password for Camper", false, sc.w, sc.h, sc.round);
+      const Item* key = find(items, want);
+      if (key != nullptr) {
+        keyboard::press(st, *keyOf(st, key->index, sc.w, sc.h, sc.round));
+        typed = true;
+        break;
+      }
+      // Not on this layer: upper case through Shift, else the other layer.
+      const bool upper = ch >= 'A' && ch <= 'Z';
+      const Item* sw = find(items, upper && st.layer == keyboard::Layer::Lower ? "Shift"
+                                    : st.layer == keyboard::Layer::Symbols   ? "ABC"
+                                                                             : "123");
+      TEST_ASSERT_NOT_NULL_MESSAGE(sw, want.c_str());
+      keyboard::press(st, *keyOf(st, sw->index, sc.w, sc.h, sc.round));
+    }
+    TEST_ASSERT_TRUE_MESSAGE(typed, want.c_str());
+  }
+}
+
+void test_keyboard_page() {
+  for (const Screen& sc : SCREENS) {
+    keyboard::State st;
+    st.layout = keyboard::Layout::EnUS;
+    st.bounds = textfield::bounds(8, 63);
+    auto items = layoutKeyboard(st, "Password for Camper", false, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    TEST_ASSERT_NOT_NULL(find(items, "Password for Camper"));
+    TEST_ASSERT_FALSE(find(items, "OK")->marked);  // under eight characters
+    typeByLabels(st, sc, "Van2026!x");
+    TEST_ASSERT_EQUAL_STRING("Van2026!x", st.text.c_str());
+    items = layoutKeyboard(st, "Password for Camper", false, sc.w, sc.h, sc.round);
+    TEST_ASSERT_TRUE(find(items, "OK")->marked);
+    TEST_ASSERT_NOT_NULL(find(items, "Van2026!x"));  // the line shows what is typed
+    TEST_ASSERT_NOT_NULL(find(layoutKeyboard(st, "t", true, sc.w, sc.h, sc.round), "*********"));
+    TEST_ASSERT_NOT_NULL(find(items, "Del"));
+    TEST_ASSERT_NOT_NULL(find(items, "Cancel"));
+  }
+}
+
+void test_wifi_page_message() {
+  WifiPage p;
+  p.networks = {{"Camper", -60, true}};
+  p.message = {"Could not connect to Camper", Tone::Alarm};
+  for (const Screen& sc : SCREENS) {
+    const auto items = layoutWifi(p, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    TEST_ASSERT_TRUE(find(items, "Could not connect to Camper")->tone == Tone::Alarm);
+    TEST_ASSERT_NOT_NULL(find(items, "Camper"));
+  }
+}
+
 // --- The MQTT page
 
 void test_mqtt_form() {
@@ -397,6 +457,8 @@ int main(int, char**) {
   RUN_TEST(test_frame_band);
   RUN_TEST(test_network_list);
   RUN_TEST(test_wifi_page_pages_through_a_long_list);
+  RUN_TEST(test_keyboard_page);
+  RUN_TEST(test_wifi_page_message);
   RUN_TEST(test_mqtt_form);
   RUN_TEST(test_display_choices);
   RUN_TEST(test_pin_right_and_wrong);

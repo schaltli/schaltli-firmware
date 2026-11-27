@@ -267,6 +267,16 @@ static uint8_t patternFingers = 0;
 static int16_t patternXs[Gt911::MAX_POINTS] = {0}, patternYs[Gt911::MAX_POINTS] = {0};
 static unsigned long patternDrawnMs = 0;
 static deviceui::LongPress patternBack;
+// The WiFi page: the scan, the network picked, its password being typed, and
+// a connection being tried. Saved only once it connected; on failure the old
+// network comes back (decision 3).
+static deviceui::WifiPage wifiPage;
+static deviceui::Network wifiPick;
+static keyboard::State wifiKeys;
+static bool wifiTrying = false;
+static unsigned long wifiTryMs = 0;
+static String wifiTrySsid, wifiTryPass;
+static const unsigned long WIFI_TRY_MS = 20000;
 
 // Shows the loaded project in the wanted variant. Swapped here, drawn by the
 // loop: a change asks for a whole screen (pendingTopicOverflow), because
@@ -1104,6 +1114,10 @@ static std::vector<deviceui::Item> settingsLayout()
   {
   case deviceui::Page::TestPattern:
     return deviceui::layoutTestPattern(PANEL_W, PANEL_H, false);
+  case deviceui::Page::Wifi:
+    return deviceui::layoutWifi(wifiPage, PANEL_W, PANEL_H, false);
+  case deviceui::Page::WifiPassword:
+    return deviceui::layoutKeyboard(wifiKeys, "Password for " + wifiPick.ssid, false, PANEL_W, PANEL_H, false);
   default:
     settingsPage = deviceui::Page::Main;
     return deviceui::layoutMain(st, PANEL_W, PANEL_H, false);
@@ -1134,6 +1148,92 @@ static void drawSettings()
   Serial.printf("[settings] drew %s in %u ms\n", deviceui::pageName(settingsPage), (unsigned)((micros() - t0) / 1000));
 }
 
+// --- The WiFi page (tasks/device-settings-todo.md F5)
+
+static void wifiStartScan()
+{
+  // With no credentials the radio was never started.
+  if (WiFi.getMode() == WIFI_OFF) WiFi.mode(WIFI_STA);
+  WiFi.scanDelete();
+  WiFi.scanNetworks(true, false);
+  wifiPage.scanning = true;
+  wifiPage.first = 0;
+}
+
+static void wifiPollScan()
+{
+  if (!wifiPage.scanning) return;
+  const int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) return;
+  std::vector<deviceui::Network> found;
+  for (int i = 0; i < n; i++)
+    found.push_back({WiFi.SSID(i).c_str(), (int)WiFi.RSSI(i), WiFi.encryptionType(i) != WIFI_AUTH_OPEN});
+  WiFi.scanDelete();
+  wifiPage.current = (wifi.up() ? WiFi.SSID() : wifi.ssid()).c_str();
+  wifiPage.networks = deviceui::listNetworks(found, wifiPage.current);
+  wifiPage.scanning = false;
+  Serial.printf("[settings] wifi scan: %d network(s)\n", n < 0 ? 0 : n);
+  if (settingsPage == deviceui::Page::Wifi) drawSettings();
+}
+
+static void wifiTry(const String &ssid, const String &pass)
+{
+  wifiTrySsid = ssid;
+  wifiTryPass = pass;
+  wifiTrying = true;
+  wifiTryMs = millis();
+  wifiPage.message = {std::string("Connecting to ") + ssid.c_str() + "...", deviceui::Tone::Muted};
+  Serial.printf("[settings] wifi: trying \"%s\"\n", ssid.c_str());
+  WiFi.disconnect(false);
+  wifi.begin(ssid, pass);
+  wifiBegunMs = millis() | 1;
+  settingsPage = deviceui::Page::Wifi;
+  drawSettings();
+}
+
+// Connected: saved, the MQTT part left as it was. Not in time: the old network
+// back, or none, and the page says so.
+static void wifiPollTry()
+{
+  if (!wifiTrying) return;
+  // Someone is waiting for the answer: the display stays lit while it is
+  // tried, and for its full time after the answer is drawn.
+  lastHumanInputMs = millis();
+  if (WiFi.status() == WL_CONNECTED && WiFi.SSID() == wifiTrySsid)
+  {
+    wifiTrying = false;
+    WiFiCredentials creds;
+    configStorage.loadWiFiCredentials(creds);
+    creds.ssid = wifiTrySsid;
+    creds.password = wifiTryPass;
+    configStorage.saveWiFiCredentials(creds);
+    wifiPage.message = {};
+    Serial.printf("[settings] wifi: \"%s\" connected, saved\n", wifiTrySsid.c_str());
+    lastTap = "settings wifi: connected to " + wifiTrySsid;
+    settingsPage = deviceui::Page::Main;
+    drawSettings();
+    return;
+  }
+  if (millis() - wifiTryMs < WIFI_TRY_MS) return;
+  wifiTrying = false;
+  WiFiCredentials old;
+  if (configStorage.loadWiFiCredentials(old))
+  {
+    WiFi.disconnect(false);
+    wifi.begin(old.ssid, old.password);
+    wifiBegunMs = millis() | 1;
+  }
+  else
+  {
+    wifi.stop();
+    wifiBegunMs = 0;
+  }
+  wifiPage.message = {std::string("Could not connect to ") + wifiTrySsid.c_str(), deviceui::Tone::Alarm};
+  Serial.printf("[settings] wifi: \"%s\" did not connect - the old network kept\n", wifiTrySsid.c_str());
+  lastTap = "settings wifi: could not connect to " + wifiTrySsid;
+  drawSettings();
+}
+
 static void settingsAct(const deviceui::Item &item)
 {
   lastTap = String("settings ") + deviceui::pageName(settingsPage) + ": " + item.label.c_str();
@@ -1149,6 +1249,53 @@ static void settingsAct(const deviceui::Item &item)
     settingsOpen = false;
     settingsAuto = false;
     renderAndPresent("settings closed");
+    break;
+  case deviceui::Action::OpenWifi:
+  case deviceui::Action::Rescan:
+    settingsPage = deviceui::Page::Wifi;
+    if (!wifiTrying) wifiPage.message = {};
+    wifiStartScan();
+    drawSettings();
+    break;
+  case deviceui::Action::PreviousPage:
+  case deviceui::Action::NextPage:
+  {
+    const int rows = deviceui::networkRows(PANEL_W, PANEL_H, false);
+    wifiPage.first = max(0, wifiPage.first + (item.action == deviceui::Action::NextPage ? rows : -rows));
+    drawSettings();
+    break;
+  }
+  case deviceui::Action::PickNetwork:
+    if (item.index < 0 || item.index >= (int)wifiPage.networks.size() || wifiTrying) break;
+    wifiPick = wifiPage.networks[item.index];
+    if (!wifiPick.secure)
+    {
+      wifiTry(wifiPick.ssid.c_str(), "");
+      break;
+    }
+    wifiKeys = keyboard::State();
+    keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), wifiKeys.layout);
+    wifiKeys.bounds = textfield::bounds(8, 63);  // WPA's own bounds
+    settingsPage = deviceui::Page::WifiPassword;
+    drawSettings();
+    break;
+  case deviceui::Action::KeyPress:
+  {
+    const keyboard::Key *key = deviceui::keyOf(wifiKeys, item.index, PANEL_W, PANEL_H, false);
+    if (key == nullptr) break;
+    const keyboard::Outcome outcome = keyboard::press(wifiKeys, *key);
+    if (outcome == keyboard::Outcome::Cancel) settingsPage = deviceui::Page::Wifi;
+    if (outcome == keyboard::Outcome::Send)
+    {
+      wifiTry(wifiPick.ssid.c_str(), wifiKeys.text.c_str());
+      break;
+    }
+    drawSettings();
+    break;
+  }
+  case deviceui::Action::Back:
+    settingsPage = settingsPage == deviceui::Page::WifiPassword ? deviceui::Page::Wifi : deviceui::Page::Main;
+    drawSettings();
     break;
   case deviceui::Action::OpenTestPattern:
     settingsPage = deviceui::Page::TestPattern;
@@ -1208,6 +1355,8 @@ static void testPatternLoop(unsigned long now)
 static void settingsLoop()
 {
   const unsigned long now = millis();
+  wifiPollScan();
+  wifiPollTry();
   if (settingsPage == deviceui::Page::TestPattern)
   {
     testPatternLoop(now);
@@ -1256,6 +1405,11 @@ static void setupNetworking()
     // set up, and everything below is set up all the same - it binds without
     // an address, and starts working once the WiFi does.
     Serial.println(BOARD_LOG "no WiFi credentials - the device settings show it");
+    // The radio and the network stack up, without joining anything: the
+    // server below opens a socket, and lwIP asserts on one opened before
+    // its stack exists - a boot loop on a board with no WiFi (2026-11-27).
+    // The settings' scan needs station mode anyway.
+    WiFi.mode(WIFI_STA);
     settingsOpen = true;
     settingsAuto = true;
     drawSettings();

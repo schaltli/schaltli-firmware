@@ -121,6 +121,14 @@ inline void drawItem(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, 
       drawText(c, fonts, it.label, it.x, it.y, it.w, it.h, 0.85f, true, p.text, Align::Center);
       break;
     case ItemKind::Text:
+      if (it.marked) {
+        // The line typed into: a field, outlined, the text from the left.
+        const int r = max(4, it.h / 5);
+        c.fillRoundRect(it.x, it.y, it.w, it.h, r, p.accent);
+        c.fillRoundRect(it.x + 2, it.y + 2, it.w - 4, it.h - 4, max(2, r - 2), p.background);
+        drawText(c, fonts, it.label, it.x + it.h / 3, it.y, it.w - 2 * (it.h / 3), it.h, 0.6f, false, p.text, Align::Left);
+        break;
+      }
       drawText(c, fonts, it.label, it.x, it.y, it.w, it.h, 0.85f, false, toneColor(p, it.tone), Align::Center);
       break;
     case ItemKind::Corner:

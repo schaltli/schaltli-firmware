@@ -116,6 +116,7 @@ const char* actionName(Action a) {
     case Action::PinDigit: return "pin-digit";
     case Action::PinBackspace: return "pin-backspace";
     case Action::PinOk: return "pin-ok";
+    case Action::KeyPress: return "key-press";
   }
   return "";
 }
@@ -266,7 +267,7 @@ int networkRows(int width, int height, bool round) {
   const Area a = contentArea(width, height, round);
   const int u = unitOf(a);
   const int row = rowOf(u);
-  const int listH = a.h - row - u / 2 - row;  // head, gap, paging row
+  const int listH = a.h - row - u / 2 - u - row;  // head, gap, message, paging row
   return std::max(1, listH / row);
 }
 
@@ -276,6 +277,12 @@ std::vector<Item> layoutWifi(const WifiPage& p, int width, int height, bool roun
   const int u = unitOf(a);
   const int row = rowOf(u);
   int y = head(out, a, u, "WiFi", p.scanning ? "" : "Scan", Action::Rescan);
+  if (!p.message.text.empty()) {
+    Item m = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u, p.message.text);
+    m.tone = p.message.tone;
+    out.push_back(m);
+    y += u;
+  }
   if (p.scanning) {
     Item t = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, row, "Looking for networks...");
     t.tone = Tone::Muted;
@@ -304,6 +311,48 @@ std::vector<Item> layoutWifi(const WifiPage& p, int width, int height, bool roun
   if (first + rows < (int)p.networks.size())
     out.push_back(make(ItemKind::Button, Action::NextPage, 0, a.x + half, bottom, a.w - half, row, "Next"));
   return out;
+}
+
+// --- The keyboard as a page
+
+static std::string keyName(const keyboard::Key& key) {
+  switch (key.kind) {
+    case keyboard::KeyKind::Shift: return "Shift";
+    case keyboard::KeyKind::Backspace: return "Del";
+    case keyboard::KeyKind::Space: return "Space";
+    default: return keyboard::label(key);
+  }
+}
+
+static std::vector<keyboard::KeyRect> keyRects(const keyboard::State& state, int width, int height, bool round) {
+  const keyboard::Frame f = keyboard::frameFor(width, height, round);
+  return keyboard::layoutKeys(state, f.keysX, f.keysY, f.keysW, f.keysH, f.gap);
+}
+
+std::vector<Item> layoutKeyboard(const keyboard::State& state, const std::string& title, bool hidden, int width,
+                                 int height, bool round) {
+  std::vector<Item> out;
+  const keyboard::Frame f = keyboard::frameFor(width, height, round);
+  const int titleH = std::min(f.lineH, std::max(12, f.lineY - (round ? f.lineY / 2 : 0)));
+  out.push_back(make(ItemKind::Title, Action::None, 0, f.lineX, std::max(0, f.lineY - titleH), f.lineW, titleH, title));
+  Item line = make(ItemKind::Text, Action::None, 0, f.lineX, f.lineY, f.lineW, f.lineH,
+                   hidden ? std::string(textfield::textLength(state.text), '*') : state.text);
+  line.marked = true;  // the line being typed into: drawn as a field, empty or not
+  out.push_back(line);
+  const auto rects = keyRects(state, width, height, round);
+  for (size_t i = 0; i < rects.size(); i++) {
+    const keyboard::KeyRect& r = rects[i];
+    Item key = make(ItemKind::Key, Action::KeyPress, (int)i, r.x, r.y, r.w, r.h, keyName(*r.key));
+    key.marked = (r.key->kind == keyboard::KeyKind::Ok && keyboard::canSend(state)) ||
+                 (r.key->kind == keyboard::KeyKind::Shift && state.layer == keyboard::Layer::Upper);
+    out.push_back(key);
+  }
+  return out;
+}
+
+const keyboard::Key* keyOf(const keyboard::State& state, int index, int width, int height, bool round) {
+  const auto rects = keyRects(state, width, height, round);
+  return index >= 0 && index < (int)rects.size() ? rects[index].key : nullptr;
 }
 
 // --- The MQTT page

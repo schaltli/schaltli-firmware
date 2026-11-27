@@ -96,6 +96,7 @@ enum class Action {
   PinDigit,        // index: the digit
   PinBackspace,
   PinOk,
+  KeyPress,        // index: the key's, in keyboard::layoutKeys' order
 };
 
 struct Item {
@@ -107,7 +108,7 @@ struct Item {
   std::string detail;  // an entry's state line, a field's value, a network's bars
   Tone tone = Tone::Normal;
   Tone detailTone = Tone::Muted;
-  bool marked = false; // the current network; a live OK
+  bool marked = false; // the current network; a live OK; a Text that is the line typed into
 };
 
 // Where the content goes: a rectangular screen keeps a margin inside the
@@ -142,11 +143,23 @@ struct WifiPage {
   std::string current;
   int first = 0;                  // the first row shown
   bool scanning = false;
+  Line message;                   // «Connecting to …», «Could not connect to …»
 };
 
 // How many rows of the list fit.
 int networkRows(int width, int height, bool round);
 std::vector<Item> layoutWifi(const WifiPage& p, int width, int height, bool round);
+
+// --- The keyboard as a page (the WiFi password, the MQTT fields)
+
+// The keyboard of Keyboard.h laid out on a page of its own: `title` at the
+// top, the text so far in the line, every key a Key item acting KeyPress
+// with its index. Keys that draw a shape elsewhere are named here: «Shift»,
+// «Del», «Space». OK is marked while it can send, Shift while it holds.
+std::vector<Item> layoutKeyboard(const keyboard::State& state, const std::string& title, bool hidden, int width,
+                                 int height, bool round);
+// The key a KeyPress item stands for, or nullptr.
+const keyboard::Key* keyOf(const keyboard::State& state, int index, int width, int height, bool round);
 
 // --- The MQTT page
 

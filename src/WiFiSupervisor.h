@@ -91,6 +91,16 @@ public:
     return false;
   }
 
+  // Stops trying: the settings tried a network that did not connect and there
+  // is no old one to go back to.
+  void stop()
+  {
+    active_ = false;
+    up_ = false;
+    beginAtMs_ = 0;
+    WiFi.disconnect(false);
+  }
+
   bool up() const { return up_; }
   // Whether begin() was called, the network it tries, how often it came up.
   bool active() const { return active_; }
