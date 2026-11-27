@@ -1,0 +1,376 @@
+// The device's own settings (settings/DeviceUi.h), on the PC:
+//
+//   pio test -e native -f test_device_ui
+//
+// Designer docs/2026-11-18-device-settings.md, tasks/device-settings-todo.md
+// F1: the state lines, every page laid out on every screen the boards have,
+// taps finding what they hit, the WiFi list, the MQTT form, the Display
+// choices, the PIN pad and its lock, the test pattern's long press.
+
+#include <unity.h>
+
+#include <string>
+
+#include "settings/DeviceUi.h"
+
+using namespace deviceui;
+
+void setUp() {}
+void tearDown() {}
+
+struct Screen {
+  int w, h;
+  bool round;
+};
+// The 4.3B and 7", the 4", the Knob and T-Encoder, the PaperS3.
+static const Screen SCREENS[] = {{800, 480, false}, {480, 480, false}, {360, 360, true}, {960, 540, false}};
+
+static Status fullStatus() {
+  Status s;
+  s.deviceName = "waveshare-touch-lcd-4v3b-a1b2c3";
+  s.firmware = "fw-2026.11.27.1";
+  s.hasProject = true;
+  s.wifi = WifiState::Up;
+  s.ssid = "Camper";
+  s.ip = "192.168.1.117";
+  s.rssi = -60;
+  s.mqtt = MqttState::Up;
+  s.mqttHost = "192.168.1.10";
+  s.mqttPort = 1883;
+  s.testInterfaceOn = true;
+  return s;
+}
+
+static const Item* find(const std::vector<Item>& items, const std::string& label) {
+  for (const Item& i : items)
+    if (i.label == label) return &i;
+  return nullptr;
+}
+
+// Every item inside the screen, every item with an action at least 12 px
+// tall, no two of those overlapping, and a tap in each one's middle finds it.
+static void checkLayout(const std::vector<Item>& items, const Screen& sc) {
+  for (const Item& i : items) {
+    TEST_ASSERT_TRUE_MESSAGE(i.x >= 0 && i.y >= 0, i.label.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(i.x + i.w <= sc.w && i.y + i.h <= sc.h, i.label.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(i.w > 0 && i.h > 0, i.label.c_str());
+  }
+  for (size_t a = 0; a < items.size(); a++) {
+    const Item& p = items[a];
+    if (p.action == Action::None) continue;
+    TEST_ASSERT_TRUE_MESSAGE(p.h >= 12, p.label.c_str());
+    for (size_t b = a + 1; b < items.size(); b++) {
+      const Item& q = items[b];
+      if (q.action == Action::None) continue;
+      const bool apart = p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y;
+      TEST_ASSERT_TRUE_MESSAGE(apart, (p.label + " / " + q.label).c_str());
+    }
+    TEST_ASSERT_EQUAL_PTR(&p, itemAt(items, p.x + p.w / 2, p.y + p.h / 2));
+  }
+}
+
+// --- State lines
+
+void test_wifi_lines() {
+  Status s;
+  TEST_ASSERT_EQUAL_STRING("Not set up", wifiLine(s).text.c_str());
+  TEST_ASSERT_TRUE(wifiLine(s).tone == Tone::Alarm);
+  s.ssid = "Camper";
+  s.wifi = WifiState::Connecting;
+  TEST_ASSERT_EQUAL_STRING("Connecting to Camper", wifiLine(s).text.c_str());
+  s.wifi = WifiState::Up;
+  s.ip = "192.168.1.117";
+  TEST_ASSERT_EQUAL_STRING("Camper - 192.168.1.117", wifiLine(s).text.c_str());
+  TEST_ASSERT_TRUE(wifiLine(s).tone == Tone::Good);
+  s.wifi = WifiState::Lost;
+  TEST_ASSERT_EQUAL_STRING("Camper does not answer", wifiLine(s).text.c_str());
+  TEST_ASSERT_TRUE(wifiLine(s).tone == Tone::Alarm);
+}
+
+void test_mqtt_lines() {
+  Status s;
+  TEST_ASSERT_EQUAL_STRING("Not set up", mqttLine(s).text.c_str());
+  s.mqttHost = "192.168.1.10";
+  s.mqtt = MqttState::Unreachable;
+  TEST_ASSERT_EQUAL_STRING("192.168.1.10:1883 - not reachable", mqttLine(s).text.c_str());
+  TEST_ASSERT_TRUE(mqttLine(s).tone == Tone::Alarm);
+  s.mqtt = MqttState::Up;
+  TEST_ASSERT_EQUAL_STRING("192.168.1.10:1883 - connected", mqttLine(s).text.c_str());
+  TEST_ASSERT_TRUE(mqttLine(s).tone == Tone::Good);
+}
+
+void test_signal_bars() {
+  TEST_ASSERT_EQUAL(4, signalBars(-50));
+  TEST_ASSERT_EQUAL(3, signalBars(-60));
+  TEST_ASSERT_EQUAL(2, signalBars(-70));
+  TEST_ASSERT_EQUAL(1, signalBars(-85));
+  TEST_ASSERT_EQUAL(0, signalBars(-95));
+  TEST_ASSERT_EQUAL(0, signalBars(0));
+}
+
+// --- The main page
+
+void test_main_page_with_a_project() {
+  const Status s = fullStatus();
+  for (const Screen& sc : SCREENS) {
+    const auto items = layoutMain(s, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    TEST_ASSERT_NOT_NULL(find(items, HEADLINE));
+    TEST_ASSERT_NULL(find(items, NO_PROJECT_LINE));
+    const Item* wifi = find(items, "WiFi");
+    TEST_ASSERT_NOT_NULL(wifi);
+    TEST_ASSERT_EQUAL_STRING("Camper - 192.168.1.117", wifi->detail.c_str());
+    TEST_ASSERT_TRUE(wifi->action == Action::OpenWifi);
+    TEST_ASSERT_TRUE(find(items, "MQTT")->action == Action::OpenMqtt);
+    TEST_ASSERT_TRUE(find(items, "Display")->action == Action::OpenDisplay);
+    TEST_ASSERT_TRUE(find(items, "Test pattern")->action == Action::OpenTestPattern);
+    TEST_ASSERT_TRUE(find(items, "Restart")->action == Action::Restart);
+    TEST_ASSERT_TRUE(find(items, "Close")->action == Action::Close);
+    TEST_ASSERT_TRUE(find(items, "Test interface on")->action == Action::TestInterfaceOff);
+    TEST_ASSERT_TRUE(find(items, "Test interface on")->tone == Tone::Alarm);
+    TEST_ASSERT_NOT_NULL(find(items, "fw-2026.11.27.1"));
+  }
+}
+
+void test_main_page_with_no_project_and_no_wifi() {
+  Status s;
+  s.deviceName = "waveshare-touch-lcd-4v3b-a1b2c3";
+  s.firmware = "fw-2026.11.27.1";
+  for (const Screen& sc : SCREENS) {
+    const auto items = layoutMain(s, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    TEST_ASSERT_NOT_NULL(find(items, NO_PROJECT_LINE));
+    TEST_ASSERT_NULL(find(items, "Close"));  // nothing to go back to
+    TEST_ASSERT_NULL(find(items, "Test interface on"));
+    TEST_ASSERT_TRUE(find(items, "WiFi")->detailTone == Tone::Alarm);
+    TEST_ASSERT_TRUE(find(items, "MQTT")->detailTone == Tone::Alarm);
+  }
+}
+
+void test_frame_band() {
+  TEST_ASSERT_EQUAL(8, frameBand(800, 480, false));
+  TEST_ASSERT_EQUAL(0, frameBand(360, 360, true));
+  const Area a = contentArea(800, 480, false);
+  TEST_ASSERT_TRUE(a.x > frameBand(800, 480, false));
+}
+
+// --- The WiFi page
+
+void test_network_list() {
+  const std::vector<Network> scan = {
+      {"Neighbour", -80, true}, {"", -40, true}, {"Camper", -70, true}, {"Camper", -55, true}, {"Cafe", -60, false}};
+  const auto list = listNetworks(scan, "Camper");
+  TEST_ASSERT_EQUAL(3, (int)list.size());
+  TEST_ASSERT_EQUAL_STRING("Camper", list[0].ssid.c_str());  // current first
+  TEST_ASSERT_EQUAL(-55, list[0].rssi);                       // its strongest
+  TEST_ASSERT_EQUAL_STRING("Cafe", list[1].ssid.c_str());
+  TEST_ASSERT_EQUAL_STRING("Neighbour", list[2].ssid.c_str());
+}
+
+void test_wifi_page_pages_through_a_long_list() {
+  for (const Screen& sc : SCREENS) {
+    WifiPage p;
+    p.current = "Net 0";
+    for (int i = 0; i < 30; i++) p.networks.push_back({"Net " + std::to_string(i), -50 - i, true});
+    auto items = layoutWifi(p, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    const int rows = networkRows(sc.w, sc.h, sc.round);
+    int shown = 0;
+    for (const Item& i : items) shown += i.kind == ItemKind::Network;
+    TEST_ASSERT_EQUAL(rows, shown);
+    TEST_ASSERT_TRUE(find(items, "Net 0")->marked);
+    TEST_ASSERT_NULL(find(items, "Previous"));
+    TEST_ASSERT_NOT_NULL(find(items, "Next"));
+    p.first = 30 - rows;
+    items = layoutWifi(p, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    TEST_ASSERT_NOT_NULL(find(items, "Previous"));
+    TEST_ASSERT_NULL(find(items, "Next"));
+    TEST_ASSERT_TRUE(find(items, "Net 29")->action == Action::PickNetwork);
+    TEST_ASSERT_EQUAL(29, find(items, "Net 29")->index);
+  }
+}
+
+// --- The MQTT page
+
+void test_mqtt_form() {
+  MqttForm f;
+  TEST_ASSERT_FALSE(canSave(f));  // no host
+  takeField(f, MqttField::Host, "192.168.1.10");
+  TEST_ASSERT_TRUE(canSave(f));
+  takeField(f, MqttField::Port, "70000");
+  TEST_ASSERT_FALSE(canSave(f));
+  takeField(f, MqttField::Port, "123456");  // cut to five
+  TEST_ASSERT_EQUAL_STRING("12345", f.port.c_str());
+  takeField(f, MqttField::Port, "1883");
+  TEST_ASSERT_TRUE(canSave(f));
+  const keyboard::State k = editField(f, MqttField::Host, keyboard::Layout::DeCH);
+  TEST_ASSERT_EQUAL_STRING("192.168.1.10", k.text.c_str());
+  TEST_ASSERT_EQUAL(1, k.bounds.minLength);
+  // The port's keyboard opens on the layer with the digits.
+  const keyboard::State kp = editField(f, MqttField::Port, keyboard::Layout::DeCH);
+  bool digits = false;
+  for (const auto& row : keyboard::rows(kp.layout, kp.layer))
+    for (const auto& key : row) digits = digits || key.text == "1";
+  TEST_ASSERT_TRUE(digits);
+  for (const Screen& sc : SCREENS) {
+    auto items = layoutMqtt(f, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    TEST_ASSERT_NULL(find(items, "Password"));
+    TEST_ASSERT_TRUE(find(items, "Save")->marked);
+    f.more = true;
+    f.password = "geheim";
+    f.message = "Could not connect to 192.168.1.10:1883";
+    items = layoutMqtt(f, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    TEST_ASSERT_EQUAL_STRING("******", find(items, "Password")->detail.c_str());
+    TEST_ASSERT_NOT_NULL(find(items, "TLS"));
+    TEST_ASSERT_TRUE(find(items, "Could not connect to 192.168.1.10:1883")->tone == Tone::Alarm);
+    TEST_ASSERT_NOT_NULL(find(items, "Less"));
+    f.more = false;
+    f.message.clear();
+  }
+}
+
+// --- The Display page
+
+void test_display_choices() {
+  DisplayForm f;
+  f.displayOffSeconds = 15;
+  nextChoice(f, 0);
+  TEST_ASSERT_EQUAL(30, (int)f.displayOffSeconds);
+  f.displayOffSeconds = 3600;
+  nextChoice(f, 0);
+  TEST_ASSERT_EQUAL(0, (int)f.displayOffSeconds);
+  TEST_ASSERT_EQUAL_STRING("Never", displayOffLabel(0).c_str());
+  nextChoice(f, 0);
+  TEST_ASSERT_EQUAL(15, (int)f.displayOffSeconds);
+  f.displayOffSeconds = 42;  // set elsewhere: the first choice
+  nextChoice(f, 0);
+  TEST_ASSERT_EQUAL(15, (int)f.displayOffSeconds);
+  TEST_ASSERT_EQUAL_STRING("5 min", displayOffLabel(300).c_str());
+
+  f.screenIds = {"s1", "s2"};
+  f.screenNames = {"Home", "Licht"};
+  nextChoice(f, 1);
+  TEST_ASSERT_EQUAL_STRING("s1", f.idleScreenId.c_str());
+  nextChoice(f, 1);
+  TEST_ASSERT_EQUAL_STRING("s2", f.idleScreenId.c_str());
+  nextChoice(f, 1);
+  TEST_ASSERT_EQUAL_STRING("", f.idleScreenId.c_str());
+
+  f.layout = keyboard::Layout::EnUS;
+  nextChoice(f, 2);
+  TEST_ASSERT_TRUE(f.layout == keyboard::Layout::DeCH);
+
+  f.idleScreenId = "s2";
+  for (const Screen& sc : SCREENS) {
+    const auto items = layoutDisplay(f, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    TEST_ASSERT_EQUAL_STRING("Licht", find(items, "Start screen")->detail.c_str());
+    TEST_ASSERT_EQUAL_STRING("de-CH", find(items, "Keyboard")->detail.c_str());
+  }
+}
+
+// --- The PIN pad
+
+static PinOutcome typePin(PinPad& pad, const std::string& digits, uint32_t now) {
+  for (char c : digits) pressPin(pad, Action::PinDigit, c - '0', "4711", now);
+  return pressPin(pad, Action::PinOk, 0, "4711", now);
+}
+
+void test_pin_right_and_wrong() {
+  PinPad pad;
+  TEST_ASSERT_TRUE(typePin(pad, "1234", 1000) == PinOutcome::Wrong);
+  TEST_ASSERT_TRUE(typePin(pad, "4711", 1000) == PinOutcome::Accepted);
+  TEST_ASSERT_EQUAL(0, pad.wrong);  // a right one clears the count
+  pressPin(pad, Action::PinDigit, 4, "4711", 1000);
+  pressPin(pad, Action::PinDigit, 7, "4711", 1000);
+  pressPin(pad, Action::PinBackspace, 0, "4711", 1000);
+  TEST_ASSERT_EQUAL_STRING("4", pad.entered.c_str());
+  TEST_ASSERT_TRUE(pressPin(pad, Action::PinOk, 0, "4711", 1000) == PinOutcome::Wrong);
+  TEST_ASSERT_TRUE(pressPin(pad, Action::PinOk, 0, "4711", 1000) == PinOutcome::None);  // nothing typed
+}
+
+void test_pin_locks_for_a_minute_after_three_wrong() {
+  PinPad pad;
+  TEST_ASSERT_TRUE(typePin(pad, "0000", 5000) == PinOutcome::Wrong);
+  TEST_ASSERT_TRUE(typePin(pad, "0000", 5000) == PinOutcome::Wrong);
+  TEST_ASSERT_TRUE(typePin(pad, "0000", 5000) == PinOutcome::Locked);
+  // Even the right PIN is not taken while locked.
+  TEST_ASSERT_TRUE(typePin(pad, "4711", 5000 + 59999) == PinOutcome::Locked);
+  TEST_ASSERT_TRUE(pad.entered.empty());
+  for (const Screen& sc : SCREENS) {
+    const auto items = layoutPin(pad, 5000 + 30000, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    TEST_ASSERT_NOT_NULL(find(items, "Locked - try again in 30 s"));
+  }
+  TEST_ASSERT_TRUE(typePin(pad, "4711", 5000 + 60000) == PinOutcome::Accepted);
+}
+
+void test_pin_pad_layout() {
+  PinPad pad;
+  for (const Screen& sc : SCREENS) {
+    const auto items = layoutPin(pad, 0, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    int keys = 0;
+    for (const Item& i : items) keys += i.kind == ItemKind::Key;
+    TEST_ASSERT_EQUAL(12, keys);
+    TEST_ASSERT_TRUE(find(items, "0")->action == Action::PinDigit);
+    TEST_ASSERT_EQUAL(0, find(items, "0")->index);
+    TEST_ASSERT_EQUAL(7, find(items, "7")->index);
+    TEST_ASSERT_TRUE(find(items, "Del")->action == Action::PinBackspace);
+    TEST_ASSERT_TRUE(find(items, "OK")->action == Action::PinOk);
+  }
+}
+
+// --- The long press
+
+void test_long_press() {
+  LongPress lp;
+  TEST_ASSERT_FALSE(lp.sample(true, 100, 100, 0));
+  TEST_ASSERT_FALSE(lp.sample(true, 110, 105, 999));
+  TEST_ASSERT_TRUE(lp.sample(true, 110, 105, 1000));
+  TEST_ASSERT_FALSE(lp.sample(true, 110, 105, 3000));  // once
+  lp.sample(false, 0, 0, 3100);
+  // A short tap does nothing.
+  TEST_ASSERT_FALSE(lp.sample(true, 50, 50, 4000));
+  TEST_ASSERT_FALSE(lp.sample(false, 0, 0, 4300));
+  // A finger that moves away does not go back, however long it stays.
+  TEST_ASSERT_FALSE(lp.sample(true, 50, 50, 5000));
+  TEST_ASSERT_FALSE(lp.sample(true, 100, 50, 5200));
+  TEST_ASSERT_FALSE(lp.sample(true, 100, 50, 7000));
+}
+
+// --- Description
+
+void test_describe() {
+  Status s;
+  s.firmware = "fw \"x\"";
+  const auto items = layoutMain(s, 800, 480, false);
+  const std::string json = describe(Page::Main, items);
+  TEST_ASSERT_TRUE(json.rfind("{\"page\":\"main\",\"items\":[", 0) == 0);
+  TEST_ASSERT_TRUE(json.find("\"label\":\"WiFi\"") != std::string::npos);
+  TEST_ASSERT_TRUE(json.find("\"action\":\"open-test-pattern\"") != std::string::npos);
+  TEST_ASSERT_TRUE(json.find("fw \\\"x\\\"") != std::string::npos);
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_wifi_lines);
+  RUN_TEST(test_mqtt_lines);
+  RUN_TEST(test_signal_bars);
+  RUN_TEST(test_main_page_with_a_project);
+  RUN_TEST(test_main_page_with_no_project_and_no_wifi);
+  RUN_TEST(test_frame_band);
+  RUN_TEST(test_network_list);
+  RUN_TEST(test_wifi_page_pages_through_a_long_list);
+  RUN_TEST(test_mqtt_form);
+  RUN_TEST(test_display_choices);
+  RUN_TEST(test_pin_right_and_wrong);
+  RUN_TEST(test_pin_locks_for_a_minute_after_three_wrong);
+  RUN_TEST(test_pin_pad_layout);
+  RUN_TEST(test_long_press);
+  RUN_TEST(test_describe);
+  return UNITY_END();
+}

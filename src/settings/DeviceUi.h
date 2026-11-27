@@ -1,0 +1,235 @@
+#pragma once
+// The device's own settings (designer docs/2026-11-18-device-settings.md,
+// tasks/device-settings-plan.md decision 1): one piece of code for every
+// board - which page is open, what each entry says for the device's state,
+// where everything lies in the rectangle a board gives it, what a tap there
+// does, the WiFi list, the PIN pad and its lock, the test pattern's long
+// press. Drawing, touch, the ring and the clock are the boards'.
+//
+// The main page is the status screen of #80: «Schaltli is running», the
+// device's name, IP and firmware, the entries «WiFi», «MQTT», «Display» and
+// «Test pattern», then «Restart» and «Close». English on every device
+// (decision 12). Pure C++ with UTF-8 strings, no Arduino types, so it is
+// tested on the PC (test/test_device_ui).
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "../project/Keyboard.h"
+
+namespace deviceui {
+
+// --- What the device is in (the boards fill this in)
+
+enum class WifiState { NotSetUp, Connecting, Up, Lost };
+enum class MqttState { NotSetUp, Connecting, Up, Unreachable };
+
+struct Status {
+  std::string deviceName;  // the MQTT client id the designer shows
+  std::string firmware;    // FIRMWARE_BUILD
+  bool hasProject = false;
+  WifiState wifi = WifiState::NotSetUp;
+  std::string ssid;  // the stored network, also while it does not answer
+  int rssi = 0;      // dBm, while up
+  std::string ip;    // while up
+  MqttState mqtt = MqttState::NotSetUp;
+  std::string mqttHost;
+  int mqttPort = 1883;
+  bool testInterfaceOn = false;  // decision 15: a red line while it is on
+};
+
+// How a line is drawn: the painters map these to their colours.
+enum class Tone { Normal, Muted, Good, Alarm };
+
+struct Line {
+  std::string text;
+  Tone tone = Tone::Normal;
+};
+
+extern const char* const HEADLINE;          // "Schaltli is running"
+extern const char* const NO_PROJECT_LINE;   // what to do with no project
+extern const char* const TEST_PATTERN_HINT; // "Long press to go back"
+
+// The state lines the WiFi and MQTT entries show under their names.
+Line wifiLine(const Status& s);
+Line mqttLine(const Status& s);
+
+// 0 to 4 bars for a signal in dBm, as a phone shows them.
+int signalBars(int rssi);
+
+// --- Pages, and what lies on them
+
+enum class Page { Main, Wifi, WifiPassword, Mqtt, Display, TestPattern, Pin };
+
+enum class ItemKind {
+  Title,   // a page's heading
+  Text,    // a line that does nothing
+  Entry,   // a row with a name and a state line; tapping it acts
+  Button,  // a labelled button
+  Corner,  // the firmware, small in a corner
+  Field,   // a value that opens the keyboard
+  Choice,  // a value that a tap moves to the next one
+  Network, // a row of the WiFi list
+  Key,     // a key of the PIN pad
+};
+
+enum class Action {
+  None,
+  OpenWifi,
+  OpenMqtt,
+  OpenDisplay,
+  OpenTestPattern,
+  Restart,
+  Close,
+  TestInterfaceOff,
+  Back,
+  Rescan,
+  PickNetwork,     // index: the network's
+  PreviousPage,    // the WiFi list's
+  NextPage,
+  EditField,       // index: the field's
+  ToggleMore,      // the MQTT page's user, password and TLS
+  NextChoice,      // index: the choice's
+  Save,
+  PinDigit,        // index: the digit
+  PinBackspace,
+  PinOk,
+};
+
+struct Item {
+  ItemKind kind;
+  Action action = Action::None;
+  int index = 0;
+  int x = 0, y = 0, w = 0, h = 0;
+  std::string label;   // the name or the text
+  std::string detail;  // an entry's state line, a field's value, a network's bars
+  Tone tone = Tone::Normal;
+  Tone detailTone = Tone::Muted;
+  bool marked = false; // the current network; a live OK
+};
+
+// Where the content goes: a rectangular screen keeps a margin inside the
+// colour frame; a round one (the Knob) uses the square inside the circle.
+struct Area {
+  int x, y, w, h;
+};
+Area contentArea(int width, int height, bool round);
+
+// The colour frame of the main page: a band this many pixels wide along
+// every edge (painters draw the bars in it). 0 on a round screen, whose
+// edge the bezel hides.
+int frameBand(int width, int height, bool round);
+
+// The main page for the device's state.
+std::vector<Item> layoutMain(const Status& s, int width, int height, bool round);
+
+// --- The WiFi page
+
+struct Network {
+  std::string ssid;
+  int rssi = -100;
+  bool secure = true;
+};
+
+// What a scan found, for the list: hidden networks left out, one row per
+// name (the strongest), the current one first, then by signal.
+std::vector<Network> listNetworks(const std::vector<Network>& scan, const std::string& current);
+
+struct WifiPage {
+  std::vector<Network> networks;  // listNetworks' result
+  std::string current;
+  int first = 0;                  // the first row shown
+  bool scanning = false;
+};
+
+// How many rows of the list fit.
+int networkRows(int width, int height, bool round);
+std::vector<Item> layoutWifi(const WifiPage& p, int width, int height, bool round);
+
+// --- The MQTT page
+
+enum class MqttField { Host, Port, User, Password, Count };
+
+struct MqttForm {
+  std::string host;
+  std::string port = "1883";
+  std::string user;
+  std::string password;
+  bool tls = false;
+  bool more = false;  // user, password and TLS shown
+  std::string message;  // «Could not connect …», after a Save that failed
+};
+
+// The bounds a field's keyboard takes: a port is 1 to 5 characters.
+textfield::Bounds fieldBounds(MqttField field);
+// What the keyboard opens with for a field, and where its text goes back.
+keyboard::State editField(const MqttForm& form, MqttField field, keyboard::Layout layout);
+void takeField(MqttForm& form, MqttField field, const std::string& text);
+// Whether «Save» is live: a host, and a port of 1 to 65535.
+bool canSave(const MqttForm& form);
+std::vector<Item> layoutMqtt(const MqttForm& form, int width, int height, bool round);
+
+// --- The Display page
+
+struct DisplayForm {
+  uint32_t displayOffSeconds = 15;  // 0: never
+  std::vector<std::string> screenIds;    // the project's screens, in order
+  std::vector<std::string> screenNames;
+  std::string idleScreenId;               // empty: none
+  keyboard::Layout layout = keyboard::Layout::EnUS;
+};
+
+// The choices «Display off after» steps through.
+const std::vector<uint32_t>& displayOffChoices();
+std::string displayOffLabel(uint32_t seconds);
+// A tap on choice `index`: the next value, round.
+void nextChoice(DisplayForm& form, int index);
+std::vector<Item> layoutDisplay(const DisplayForm& form, int width, int height, bool round);
+
+// --- The PIN pad (decision 8)
+
+constexpr int PIN_TRIES = 3;
+constexpr uint32_t PIN_LOCK_MS = 60000;
+
+struct PinPad {
+  std::string entered;
+  int wrong = 0;
+  uint32_t lockedUntil = 0;  // millis; 0 when not locked
+  bool locked(uint32_t now) const { return lockedUntil != 0 && (int32_t)(lockedUntil - now) > 0; }
+};
+
+enum class PinOutcome { None, Accepted, Wrong, Locked };
+
+// A digit, the backspace, or OK against `pin`. Three wrong lock the pad for
+// a minute; while locked nothing is taken. A right one clears the count.
+PinOutcome pressPin(PinPad& pad, Action key, int digit, const std::string& pin, uint32_t now);
+std::vector<Item> layoutPin(const PinPad& pad, uint32_t now, int width, int height, bool round);
+
+// --- The test pattern's way back (decision 11)
+
+constexpr uint32_t LONG_PRESS_MS = 1000;
+constexpr int LONG_PRESS_DRIFT = 40;
+
+// A finger held still this long anywhere goes back; one that moves further
+// than the drift, or lifts before, does not.
+struct LongPress {
+  bool down = false;
+  bool fired = false;
+  int x = 0, y = 0;
+  uint32_t since = 0;
+  // Feed every touch sample; true once, when the press is long enough.
+  bool sample(bool touching, int px, int py, uint32_t now);
+};
+
+// --- Hit testing and description
+
+// The item a tap at (px, py) acts on, or nullptr: only items with an action.
+const Item* itemAt(const std::vector<Item>& items, int px, int py);
+
+// The page as JSON, for a test to tap by labels:
+// {"page":"main","items":[{"kind","action","index","label","detail","x","y","w","h"}]}
+std::string describe(Page page, const std::vector<Item>& items);
+const char* pageName(Page page);
+
+}  // namespace deviceui

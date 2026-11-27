@@ -1,0 +1,577 @@
+#include "DeviceUi.h"
+
+#include <algorithm>
+#include <cstdio>
+
+namespace deviceui {
+
+const char* const HEADLINE = "Schaltli is running";
+const char* const NO_PROJECT_LINE = "No project yet - build a screen in the designer and deploy it.";
+const char* const TEST_PATTERN_HINT = "Long press to go back";
+
+namespace {
+
+std::string hostPort(const Status& s) { return s.mqttHost + ":" + std::to_string(s.mqttPort); }
+
+// The unit every page is measured in: a thirteenth of the content's height,
+// never so small a finger cannot hit a row of 1.6 of it.
+int unitOf(const Area& a) { return std::max(12, a.h / 13); }
+
+// A row of 1.6 units: the height of an entry, a button, a key row.
+int rowOf(int u) { return u * 8 / 5; }
+
+Item make(ItemKind kind, Action action, int index, int x, int y, int w, int h, const std::string& label) {
+  Item item;
+  item.kind = kind;
+  item.action = action;
+  item.index = index;
+  item.x = x;
+  item.y = y;
+  item.w = w;
+  item.h = h;
+  item.label = label;
+  return item;
+}
+
+// A page's head: «Back» on the left, the title beside it, and on the right
+// an optional button (the WiFi list's «Scan»). Returns where content starts.
+int head(std::vector<Item>& out, const Area& a, int u, const std::string& title, const std::string& rightLabel,
+         Action rightAction) {
+  const int h = rowOf(u);
+  const int side = a.w / 4;
+  out.push_back(make(ItemKind::Button, Action::Back, 0, a.x, a.y, side, h, "Back"));
+  const int titleW = a.w - 2 * side;
+  out.push_back(make(ItemKind::Title, Action::None, 0, a.x + side, a.y, titleW, h, title));
+  if (!rightLabel.empty()) out.push_back(make(ItemKind::Button, rightAction, 0, a.x + a.w - side, a.y, side, h, rightLabel));
+  return a.y + h + u / 2;
+}
+
+std::string escapeJson(const std::string& s) {
+  std::string out;
+  out.reserve(s.size() + 2);
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          char buf[8];
+          snprintf(buf, sizeof buf, "\\u%04x", c);
+          out += buf;
+        } else {
+          out += (char)c;
+        }
+    }
+  }
+  return out;
+}
+
+const char* kindName(ItemKind k) {
+  switch (k) {
+    case ItemKind::Title: return "title";
+    case ItemKind::Text: return "text";
+    case ItemKind::Entry: return "entry";
+    case ItemKind::Button: return "button";
+    case ItemKind::Corner: return "corner";
+    case ItemKind::Field: return "field";
+    case ItemKind::Choice: return "choice";
+    case ItemKind::Network: return "network";
+    case ItemKind::Key: return "key";
+  }
+  return "";
+}
+
+const char* actionName(Action a) {
+  switch (a) {
+    case Action::None: return "none";
+    case Action::OpenWifi: return "open-wifi";
+    case Action::OpenMqtt: return "open-mqtt";
+    case Action::OpenDisplay: return "open-display";
+    case Action::OpenTestPattern: return "open-test-pattern";
+    case Action::Restart: return "restart";
+    case Action::Close: return "close";
+    case Action::TestInterfaceOff: return "test-interface-off";
+    case Action::Back: return "back";
+    case Action::Rescan: return "rescan";
+    case Action::PickNetwork: return "pick-network";
+    case Action::PreviousPage: return "previous-page";
+    case Action::NextPage: return "next-page";
+    case Action::EditField: return "edit-field";
+    case Action::ToggleMore: return "toggle-more";
+    case Action::NextChoice: return "next-choice";
+    case Action::Save: return "save";
+    case Action::PinDigit: return "pin-digit";
+    case Action::PinBackspace: return "pin-backspace";
+    case Action::PinOk: return "pin-ok";
+  }
+  return "";
+}
+
+}  // namespace
+
+// --- State lines
+
+Line wifiLine(const Status& s) {
+  switch (s.wifi) {
+    case WifiState::NotSetUp: return {"Not set up", Tone::Alarm};
+    case WifiState::Connecting: return {"Connecting to " + s.ssid, Tone::Muted};
+    case WifiState::Up: return {s.ssid + " - " + s.ip, Tone::Good};
+    case WifiState::Lost: return {s.ssid + " does not answer", Tone::Alarm};
+  }
+  return {"", Tone::Normal};
+}
+
+Line mqttLine(const Status& s) {
+  switch (s.mqtt) {
+    case MqttState::NotSetUp: return {"Not set up", Tone::Alarm};
+    case MqttState::Connecting: return {"Connecting to " + hostPort(s), Tone::Muted};
+    case MqttState::Up: return {hostPort(s) + " - connected", Tone::Good};
+    case MqttState::Unreachable: return {hostPort(s) + " - not reachable", Tone::Alarm};
+  }
+  return {"", Tone::Normal};
+}
+
+int signalBars(int rssi) {
+  if (rssi >= 0) return 0;  // unknown
+  if (rssi >= -55) return 4;
+  if (rssi >= -67) return 3;
+  if (rssi >= -78) return 2;
+  if (rssi >= -89) return 1;
+  return 0;
+}
+
+// --- Geometry
+
+int frameBand(int width, int height, bool round) {
+  if (round) return 0;
+  return std::max(4, std::min(width, height) / 60);
+}
+
+Area contentArea(int width, int height, bool round) {
+  if (round) {
+    // The square inside the circle, a little in from it.
+    const int d = std::min(width, height);
+    const int side = d * 7071 / 10000 - 4;
+    return {(width - side) / 2, (height - side) / 2, side, side};
+  }
+  const int band = frameBand(width, height, round);
+  const int margin = band + std::max(6, std::min(width, height) / 40);
+  return {margin, margin, width - 2 * margin, height - 2 * margin};
+}
+
+// --- The main page
+
+std::vector<Item> layoutMain(const Status& s, int width, int height, bool round) {
+  std::vector<Item> out;
+  const Area a = contentArea(width, height, round);
+  const int u = unitOf(a);
+  const int row = rowOf(u);
+  int y = a.y;
+
+  Item title = make(ItemKind::Title, Action::None, 0, a.x, y, a.w, 2 * u, HEADLINE);
+  out.push_back(title);
+  y += 2 * u;
+  if (!s.hasProject) {
+    Item line = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u, NO_PROJECT_LINE);
+    out.push_back(line);
+    y += u;
+  }
+  std::string who = s.deviceName;
+  if (!s.ip.empty()) who += (who.empty() ? "" : " - ") + s.ip;
+  Item name = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u, who);
+  name.tone = Tone::Muted;
+  out.push_back(name);
+  y += u + u / 2;
+
+  if (s.testInterfaceOn) {
+    Item ti = make(ItemKind::Entry, Action::TestInterfaceOff, 0, a.x, y, a.w, u, "Test interface on");
+    ti.tone = Tone::Alarm;
+    ti.detail = "tap to switch it off";
+    ti.detailTone = Tone::Alarm;
+    out.push_back(ti);
+    y += u + u / 4;
+  }
+
+  const Line wifi = wifiLine(s);
+  const Line mqtt = mqttLine(s);
+  struct E {
+    const char* name;
+    Action action;
+    Line line;
+  };
+  const E entries[] = {
+      {"WiFi", Action::OpenWifi, wifi},
+      {"MQTT", Action::OpenMqtt, mqtt},
+      {"Display", Action::OpenDisplay, {"", Tone::Muted}},
+      {"Test pattern", Action::OpenTestPattern, {"", Tone::Muted}},
+  };
+  const int bottom = a.y + a.h - row;
+  const int entryH = std::max(u, std::min(row, (bottom - u / 2 - y) / 4));
+  for (const E& e : entries) {
+    Item item = make(ItemKind::Entry, e.action, 0, a.x, y, a.w, entryH, e.name);
+    item.detail = e.line.text;
+    item.detailTone = e.line.tone;
+    out.push_back(item);
+    y += entryH;
+  }
+
+  // Bottom row: the firmware small on the left, «Restart» and «Close».
+  const int third = a.w / 3;
+  Item corner = make(ItemKind::Corner, Action::None, 0, a.x, bottom, third, row, s.firmware);
+  corner.tone = Tone::Muted;
+  out.push_back(corner);
+  if (s.hasProject) {
+    out.push_back(make(ItemKind::Button, Action::Restart, 0, a.x + third, bottom, third, row, "Restart"));
+    out.push_back(make(ItemKind::Button, Action::Close, 0, a.x + 2 * third, bottom, a.w - 2 * third, row, "Close"));
+  } else {
+    out.push_back(make(ItemKind::Button, Action::Restart, 0, a.x + 2 * third, bottom, a.w - 2 * third, row, "Restart"));
+  }
+  return out;
+}
+
+// --- The WiFi page
+
+std::vector<Network> listNetworks(const std::vector<Network>& scan, const std::string& current) {
+  std::vector<Network> out;
+  for (const Network& n : scan) {
+    if (n.ssid.empty()) continue;
+    auto same = std::find_if(out.begin(), out.end(), [&](const Network& o) { return o.ssid == n.ssid; });
+    if (same == out.end()) out.push_back(n);
+    else if (n.rssi > same->rssi) *same = n;
+  }
+  std::stable_sort(out.begin(), out.end(), [&](const Network& l, const Network& r) {
+    const bool lc = l.ssid == current, rc = r.ssid == current;
+    if (lc != rc) return lc;
+    if (l.rssi != r.rssi) return l.rssi > r.rssi;
+    return l.ssid < r.ssid;
+  });
+  return out;
+}
+
+int networkRows(int width, int height, bool round) {
+  const Area a = contentArea(width, height, round);
+  const int u = unitOf(a);
+  const int row = rowOf(u);
+  const int listH = a.h - row - u / 2 - row;  // head, gap, paging row
+  return std::max(1, listH / row);
+}
+
+std::vector<Item> layoutWifi(const WifiPage& p, int width, int height, bool round) {
+  std::vector<Item> out;
+  const Area a = contentArea(width, height, round);
+  const int u = unitOf(a);
+  const int row = rowOf(u);
+  int y = head(out, a, u, "WiFi", p.scanning ? "" : "Scan", Action::Rescan);
+  if (p.scanning) {
+    Item t = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, row, "Looking for networks...");
+    t.tone = Tone::Muted;
+    out.push_back(t);
+    return out;
+  }
+  if (p.networks.empty()) {
+    Item t = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, row, "No network found");
+    t.tone = Tone::Muted;
+    out.push_back(t);
+    return out;
+  }
+  const int rows = networkRows(width, height, round);
+  const int first = std::max(0, std::min(p.first, (int)p.networks.size() - 1));
+  for (int i = first; i < (int)p.networks.size() && i < first + rows; i++) {
+    const Network& n = p.networks[i];
+    Item item = make(ItemKind::Network, Action::PickNetwork, i, a.x, y, a.w, row, n.ssid);
+    item.detail = std::to_string(signalBars(n.rssi));
+    item.marked = n.ssid == p.current;
+    out.push_back(item);
+    y += row;
+  }
+  const int bottom = a.y + a.h - row;
+  const int half = a.w / 2;
+  if (first > 0) out.push_back(make(ItemKind::Button, Action::PreviousPage, 0, a.x, bottom, half, row, "Previous"));
+  if (first + rows < (int)p.networks.size())
+    out.push_back(make(ItemKind::Button, Action::NextPage, 0, a.x + half, bottom, a.w - half, row, "Next"));
+  return out;
+}
+
+// --- The MQTT page
+
+textfield::Bounds fieldBounds(MqttField field) {
+  switch (field) {
+    case MqttField::Host: return textfield::bounds(1, 128);
+    case MqttField::Port: return textfield::bounds(1, 5);
+    case MqttField::User: return textfield::bounds(0, 64);
+    case MqttField::Password: return textfield::bounds(0, 64);
+    default: return textfield::bounds(0, 64);
+  }
+}
+
+static std::string& fieldOf(MqttForm& form, MqttField field) {
+  switch (field) {
+    case MqttField::Host: return form.host;
+    case MqttField::Port: return form.port;
+    case MqttField::User: return form.user;
+    default: return form.password;
+  }
+}
+
+keyboard::State editField(const MqttForm& form, MqttField field, keyboard::Layout layout) {
+  keyboard::State st;
+  st.layout = layout;
+  st.layer = field == MqttField::Port ? keyboard::Layer::Symbols : keyboard::Layer::Lower;
+  st.text = fieldOf(const_cast<MqttForm&>(form), field);
+  st.bounds = fieldBounds(field);
+  return st;
+}
+
+void takeField(MqttForm& form, MqttField field, const std::string& text) {
+  fieldOf(form, field) = textfield::clampText(text, fieldBounds(field).maxLength);
+  form.message.clear();
+}
+
+bool canSave(const MqttForm& form) {
+  if (form.host.empty() || form.port.empty() || form.port.size() > 5) return false;
+  long port = 0;
+  for (char c : form.port) {
+    if (c < '0' || c > '9') return false;
+    port = port * 10 + (c - '0');
+  }
+  return port >= 1 && port <= 65535;
+}
+
+std::vector<Item> layoutMqtt(const MqttForm& form, int width, int height, bool round) {
+  std::vector<Item> out;
+  const Area a = contentArea(width, height, round);
+  const int u = unitOf(a);
+  const int row = rowOf(u);
+  int y = head(out, a, u, "MQTT", "", Action::None);
+  auto field = [&](MqttField f, const char* name, const std::string& value, bool hidden) {
+    Item item = make(ItemKind::Field, Action::EditField, (int)f, a.x, y, a.w, row, name);
+    if (value.empty()) {
+      item.detail = "not set";
+      item.detailTone = Tone::Muted;
+    } else {
+      item.detail = hidden ? std::string(value.size(), '*') : value;
+      item.detailTone = Tone::Normal;
+    }
+    out.push_back(item);
+    y += row;
+  };
+  field(MqttField::Host, "Host", form.host, false);
+  field(MqttField::Port, "Port", form.port, false);
+  if (form.more) {
+    field(MqttField::User, "User", form.user, false);
+    field(MqttField::Password, "Password", form.password, true);
+    Item tls = make(ItemKind::Choice, Action::NextChoice, 0, a.x, y, a.w, row, "TLS");
+    tls.detail = form.tls ? "On" : "Off";
+    out.push_back(tls);
+    y += row;
+  }
+  if (!form.message.empty()) {
+    Item m = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u, form.message);
+    m.tone = Tone::Alarm;
+    out.push_back(m);
+  }
+  const int bottom = a.y + a.h - row;
+  const int half = a.w / 2;
+  out.push_back(make(ItemKind::Button, Action::ToggleMore, 0, a.x, bottom, half, row, form.more ? "Less" : "More"));
+  Item save = make(ItemKind::Button, Action::Save, 0, a.x + half, bottom, a.w - half, row, "Save");
+  save.marked = canSave(form);
+  out.push_back(save);
+  return out;
+}
+
+// --- The Display page
+
+const std::vector<uint32_t>& displayOffChoices() {
+  static const std::vector<uint32_t> choices = {15, 30, 60, 300, 900, 3600, 0};
+  return choices;
+}
+
+std::string displayOffLabel(uint32_t seconds) {
+  if (seconds == 0) return "Never";
+  if (seconds < 60) return std::to_string(seconds) + " s";
+  if (seconds < 3600) return std::to_string(seconds / 60) + " min";
+  return std::to_string(seconds / 3600) + " h";
+}
+
+void nextChoice(DisplayForm& form, int index) {
+  if (index == 0) {
+    const auto& c = displayOffChoices();
+    auto it = std::find(c.begin(), c.end(), form.displayOffSeconds);
+    form.displayOffSeconds = (it == c.end() || it + 1 == c.end()) ? c.front() : *(it + 1);
+  } else if (index == 1) {
+    // None, then each screen in turn, then none again.
+    const auto& ids = form.screenIds;
+    auto it = std::find(ids.begin(), ids.end(), form.idleScreenId);
+    if (form.idleScreenId.empty() || it == ids.end()) form.idleScreenId = ids.empty() ? "" : ids.front();
+    else form.idleScreenId = (it + 1 == ids.end()) ? "" : *(it + 1);
+  } else if (index == 2) {
+    using keyboard::Layout;
+    form.layout = form.layout == Layout::DeCH ? Layout::DeDE : form.layout == Layout::DeDE ? Layout::EnUS : Layout::DeCH;
+  }
+}
+
+std::vector<Item> layoutDisplay(const DisplayForm& form, int width, int height, bool round) {
+  std::vector<Item> out;
+  const Area a = contentArea(width, height, round);
+  const int u = unitOf(a);
+  const int row = rowOf(u);
+  int y = head(out, a, u, "Display", "", Action::None);
+  auto choice = [&](int index, const char* name, const std::string& value) {
+    Item item = make(ItemKind::Choice, Action::NextChoice, index, a.x, y, a.w, row, name);
+    item.detail = value;
+    item.detailTone = Tone::Normal;
+    out.push_back(item);
+    y += row;
+  };
+  choice(0, "Display off after", displayOffLabel(form.displayOffSeconds));
+  std::string screen = "None";
+  for (size_t i = 0; i < form.screenIds.size(); i++)
+    if (form.screenIds[i] == form.idleScreenId) screen = i < form.screenNames.size() ? form.screenNames[i] : form.screenIds[i];
+  choice(1, "Start screen", screen);
+  choice(2, "Keyboard", keyboard::layoutName(form.layout));
+  return out;
+}
+
+// --- The PIN pad
+
+PinOutcome pressPin(PinPad& pad, Action key, int digit, const std::string& pin, uint32_t now) {
+  if (pad.locked(now)) return PinOutcome::Locked;
+  if (pad.lockedUntil != 0) pad.lockedUntil = 0;  // the minute is over
+  switch (key) {
+    case Action::PinDigit:
+      if (digit >= 0 && digit <= 9 && pad.entered.size() < 6) pad.entered += (char)('0' + digit);
+      return PinOutcome::None;
+    case Action::PinBackspace:
+      if (!pad.entered.empty()) pad.entered.pop_back();
+      return PinOutcome::None;
+    case Action::PinOk:
+      if (pad.entered.empty()) return PinOutcome::None;
+      if (pad.entered == pin) {
+        pad.entered.clear();
+        pad.wrong = 0;
+        return PinOutcome::Accepted;
+      }
+      pad.entered.clear();
+      if (++pad.wrong >= PIN_TRIES) {
+        pad.wrong = 0;
+        pad.lockedUntil = now + PIN_LOCK_MS;
+        if (pad.lockedUntil == 0) pad.lockedUntil = 1;
+        return PinOutcome::Locked;
+      }
+      return PinOutcome::Wrong;
+    default:
+      return PinOutcome::None;
+  }
+}
+
+std::vector<Item> layoutPin(const PinPad& pad, uint32_t now, int width, int height, bool round) {
+  std::vector<Item> out;
+  const Area a = contentArea(width, height, round);
+  const int u = unitOf(a);
+  const int row = rowOf(u);
+  int y = head(out, a, u, "PIN", "", Action::None);
+  Item line = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, row, "");
+  if (pad.locked(now)) {
+    const uint32_t left = (pad.lockedUntil - now + 999) / 1000;
+    line.label = "Locked - try again in " + std::to_string(left) + " s";
+    line.tone = Tone::Alarm;
+  } else if (pad.entered.empty()) {
+    line.label = pad.wrong > 0 ? "Wrong PIN" : "Enter the PIN";
+    line.tone = pad.wrong > 0 ? Tone::Alarm : Tone::Muted;
+  } else {
+    line.label = std::string(pad.entered.size(), '*');
+  }
+  out.push_back(line);
+  y += row;
+  // Twelve keys in four rows of three, square where the space allows.
+  const int availH = a.y + a.h - y;
+  const int keyH = std::max(u, availH / 4);
+  const int keyW = std::min(a.w / 3, keyH * 2);
+  const int x0 = a.x + (a.w - 3 * keyW) / 2;
+  static const char* const labels[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0", "OK"};
+  for (int i = 0; i < 12; i++) {
+    const int col = i % 3, r = i / 3;
+    Action action = Action::PinDigit;
+    int digit = i + 1;
+    if (i == 9) action = Action::PinBackspace, digit = 0;
+    else if (i == 10) digit = 0;
+    else if (i == 11) action = Action::PinOk, digit = 0;
+    Item key = make(ItemKind::Key, action, digit, x0 + col * keyW, y + r * keyH, keyW, keyH, labels[i]);
+    key.marked = i == 11 && !pad.entered.empty();
+    out.push_back(key);
+  }
+  return out;
+}
+
+// --- The long press
+
+bool LongPress::sample(bool touching, int px, int py, uint32_t now) {
+  if (!touching) {
+    down = false;
+    fired = false;
+    return false;
+  }
+  if (!down) {
+    down = true;
+    fired = false;
+    x = px;
+    y = py;
+    since = now;
+    return false;
+  }
+  if (fired) return false;
+  const int dx = px - x, dy = py - y;
+  if (dx * dx + dy * dy > LONG_PRESS_DRIFT * LONG_PRESS_DRIFT) {
+    fired = true;  // moved: this press goes back no more
+    return false;
+  }
+  if (now - since >= LONG_PRESS_MS) {
+    fired = true;
+    return true;
+  }
+  return false;
+}
+
+// --- Hit testing, description
+
+const Item* itemAt(const std::vector<Item>& items, int px, int py) {
+  for (const Item& item : items) {
+    if (item.action == Action::None) continue;
+    if (px >= item.x && px < item.x + item.w && py >= item.y && py < item.y + item.h) return &item;
+  }
+  return nullptr;
+}
+
+const char* pageName(Page page) {
+  switch (page) {
+    case Page::Main: return "main";
+    case Page::Wifi: return "wifi";
+    case Page::WifiPassword: return "wifi-password";
+    case Page::Mqtt: return "mqtt";
+    case Page::Display: return "display";
+    case Page::TestPattern: return "test-pattern";
+    case Page::Pin: return "pin";
+  }
+  return "";
+}
+
+std::string describe(Page page, const std::vector<Item>& items) {
+  std::string out = "{\"page\":\"";
+  out += pageName(page);
+  out += "\",\"items\":[";
+  for (size_t i = 0; i < items.size(); i++) {
+    const Item& it = items[i];
+    if (i) out += ",";
+    out += "{\"kind\":\"" + std::string(kindName(it.kind)) + "\",\"action\":\"" + actionName(it.action) +
+           "\",\"index\":" + std::to_string(it.index) + ",\"label\":\"" + escapeJson(it.label) + "\",\"detail\":\"" +
+           escapeJson(it.detail) + "\",\"x\":" + std::to_string(it.x) + ",\"y\":" + std::to_string(it.y) +
+           ",\"w\":" + std::to_string(it.w) + ",\"h\":" + std::to_string(it.h) + "}";
+  }
+  out += "]}";
+  return out;
+}
+
+}  // namespace deviceui
