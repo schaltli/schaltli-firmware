@@ -247,6 +247,14 @@ static bool wantedThemeDark = false;
 // WiFi), so it closes itself once both are there.
 static bool settingsOpen = false;
 static bool settingsAuto = false;
+// Opened by a person while a project runs: kept open over the restart a
+// deploy ends with, so the new project is what «Close» shows (the spec's
+// edge case «the settings open when a project arrives»). RTC_NOINIT survives
+// ESP.restart() and nothing else - a power cycle starts on the project.
+static const uint32_t SETTINGS_KEEP_MAGIC = 0x5E77135Eu;
+RTC_NOINIT_ATTR uint32_t settingsKeepMagic;
+// The Display page (tasks/device-settings-todo.md F7).
+static deviceui::DisplayForm displayForm;
 static deviceui::Page settingsPage = deviceui::Page::Main;
 static std::vector<deviceui::Item> settingsItems;
 static std::string settingsDrawn;         // describe() of what is on the glass
@@ -399,10 +407,11 @@ static NvsConfigStorage configStorage;
 static PanelDisplayAdapter *displayAdapter = nullptr;
 
 // What a finger held for the setup gesture sees once it has held long enough
-// to be asking: the seconds left, and how to back out.
+// to be asking: the seconds left, and how to back out. English, as all the
+// device settings (designer docs/2026-11-18-device-settings.md decision 12).
 static void showHoldCountdown(int secondsLeft)
 {
-  if (displayAdapter) displayAdapter->showLines({"Setup in " + String(secondsLeft) + "s", "loslassen zum Abbrechen"});
+  if (displayAdapter) displayAdapter->showLines({"Settings in " + String(secondsLeft) + " s", "Let go to cancel"});
 }
 static WiFiSetupServer *wifiSetupServer = nullptr;
 static MqttClient mqttClient;
@@ -725,6 +734,7 @@ static void navigatorFollow(int target)
 }
 
 static void drawSettings();
+static void settingsClose(const char *why);
 static void renderAndPresent(const char *reason)
 {
   if (settingsOpen)
@@ -785,6 +795,14 @@ static void blankDisplay(const char *reason)
   Serial.printf("[display] off (%s)\n", reason);
   // Dark, every guarded control locks (E2); waking repaints.
   guards.clear();
+  // The settings close without saving (the spec's edge cases): what was
+  // saved stays, a half-typed field goes. With no project they stay, on
+  // their main page - there is nothing to go back to.
+  if (settingsOpen)
+  {
+    settingsClose("display off");
+    if (settingsOpen) return;
+  }
 
   // Back to the idle screen AFTER the backlight is out: the panel would
   // otherwise be seen flipping pages on its way off, which reads as the
@@ -831,6 +849,13 @@ static void setupRenderStack()
     // The first screen of the main row (contract 2.10; before it, the first
     // screen that is not hidden, which is what an older export's row is).
     currentScreen = screengraphproject::startIndex(projectLoader.getProject());
+    if (settingsKeepMagic == SETTINGS_KEEP_MAGIC)
+    {
+      // Open when the restart came: a deploy while they were open.
+      Serial.println(BOARD_LOG "the device settings were open - open again, the project behind them");
+      settingsOpen = true;
+      settingsAuto = false;
+    }
   }
   else
   {
@@ -1127,6 +1152,8 @@ static std::vector<deviceui::Item> settingsLayout()
     return deviceui::layoutKeyboard(wifiKeys, "Password for " + wifiPick.ssid, false, PANEL_W, PANEL_H, false);
   case deviceui::Page::Mqtt:
     return deviceui::layoutMqtt(mqttForm, PANEL_W, PANEL_H, false);
+  case deviceui::Page::Display:
+    return deviceui::layoutDisplay(displayForm, PANEL_W, PANEL_H, false);
   case deviceui::Page::MqttField:
     return deviceui::layoutKeyboard(mqttKeys, deviceui::fieldName(mqttField), mqttField == deviceui::MqttField::Password,
                                     PANEL_W, PANEL_H, false);
@@ -1311,6 +1338,70 @@ static void mqttPollTry()
   drawSettings();
 }
 
+// --- Opening and closing (tasks/device-settings-todo.md F7)
+
+// By a person: the setup hold, later the project's button (F8).
+static void settingsOpenByHand()
+{
+  if (settingsOpen) return;
+  settingsOpen = true;
+  settingsAuto = false;
+  settingsPage = deviceui::Page::Main;
+  if (projectLoader.isLoaded()) settingsKeepMagic = SETTINGS_KEEP_MAGIC;
+  openPopup = -1;
+  forgetTouchFeedback();
+  lastTap = "settings opened";
+  Serial.println("[settings] opened");
+  drawSettings();
+}
+
+// Back to the project; with none, only back to the main page.
+static void settingsClose(const char *why)
+{
+  if (patternBase != nullptr) heap_caps_free(patternBase);
+  patternBase = nullptr;
+  settingsPage = deviceui::Page::Main;
+  wifiTrying = false;
+  mqttTrying = false;
+  if (!projectLoader.isLoaded())
+  {
+    Serial.printf("[settings] %s: no project to go back to, the main page\n", why);
+    return;
+  }
+  settingsOpen = false;
+  settingsAuto = false;
+  settingsKeepMagic = 0;
+  Serial.printf("[settings] closed (%s)\n", why);
+}
+
+// --- The Display page: every choice saved and in effect at the tap.
+
+static void displayOpen()
+{
+  displayForm = deviceui::DisplayForm();
+  displayForm.displayOffSeconds = DeviceSettings::displayOffAfterSeconds();
+  displayForm.idleScreenId = DeviceSettings::idleScreenId().c_str();
+  keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), displayForm.layout);
+  if (projectLoader.isLoaded())
+  {
+    for (const auto &screen : projectLoader.getProject().screens)
+    {
+      displayForm.screenIds.push_back(screen.id.c_str());
+      displayForm.screenNames.push_back(screen.name.c_str());
+    }
+  }
+  settingsPage = deviceui::Page::Display;
+}
+
+static void displayChoose(int index)
+{
+  deviceui::nextChoice(displayForm, index);
+  if (index == 0) DeviceSettings::setDisplayOffAfterSeconds(displayForm.displayOffSeconds);
+  if (index == 1) DeviceSettings::setIdleScreenId(displayForm.idleScreenId.c_str());
+  if (index == 2) DeviceSettings::setKeyboardLayout(keyboard::layoutName(displayForm.layout));
+  applyDeviceSettings();
+}
+
 static void settingsAct(const deviceui::Item &item)
 {
   lastTap = String("settings ") + deviceui::pageName(settingsPage) + ": " + item.label.c_str();
@@ -1318,14 +1409,23 @@ static void settingsAct(const deviceui::Item &item)
   switch (item.action)
   {
   case deviceui::Action::Restart:
+    // A restart is a fresh start: on the project, if there is one.
+    settingsKeepMagic = 0;
     delay(100);
     ESP.restart();
     break;
   case deviceui::Action::Close:
     if (!projectLoader.isLoaded()) break;
-    settingsOpen = false;
-    settingsAuto = false;
+    settingsClose("Close");
     renderAndPresent("settings closed");
+    break;
+  case deviceui::Action::OpenDisplay:
+    displayOpen();
+    drawSettings();
+    break;
+  case deviceui::Action::NextChoice:
+    displayChoose(item.index);
+    drawSettings();
     break;
   case deviceui::Action::OpenWifi:
   case deviceui::Action::Rescan:
@@ -1413,6 +1513,7 @@ static void settingsAct(const deviceui::Item &item)
   case deviceui::Action::TestInterfaceOff:
     // Off is harmless, so it asks for nothing (decision 15); as hil-off does.
     DeviceSettings::setTestInterface(false, "");
+    settingsKeepMagic = 0;
     delay(100);
     ESP.restart();
     break;
@@ -3887,8 +3988,7 @@ void loop()
   if (!setupModeActive && wifi.tick() && settingsOpen && settingsAuto && projectLoader.isLoaded())
   {
     // Opened by the device for a missing WiFi: closed again now it is back.
-    settingsOpen = false;
-    settingsAuto = false;
+    settingsClose("wifi up");
     renderAndPresent("wifi up");
   }
 
@@ -4331,7 +4431,13 @@ void loop()
       const unsigned long held = millis() - holdStartMs;
       if (held >= SETUP_HOLD_MS)
       {
-        enterSetupMode();
+        // The device settings, not the access point any more (designer
+        // docs/2026-11-18-device-settings.md decisions 1 and 5).
+        holdActive = false;
+        settingsOpenByHand();
+        // The finger is still down: its lift must not tap the main page.
+        settingsContact = true;
+        settingsSwallow = true;
         return;
       }
       if (held >= SETUP_HOLD_FEEDBACK_MS)
