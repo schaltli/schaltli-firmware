@@ -335,6 +335,9 @@ static int missedMaxDx = 0;
 static PinchDetector pinch;
 static uint8_t touchPointCount = 0;
 static int16_t touchX2 = 0, touchY2 = 0;
+// Every point of the last report, up to the GT911's five (the test pattern
+// draws each, designer docs/2026-11-18-device-settings.md decision 11).
+static int16_t touchXs[Gt911::MAX_POINTS] = {0}, touchYs[Gt911::MAX_POINTS] = {0};
 static uint32_t pinchIns = 0, pinchOuts = 0, pinchNones = 0;
 static String pinchLog;
 static unsigned long pinchShownUntilMs = 0;
@@ -569,6 +572,10 @@ static bool injectTwo = false;
 static int16_t injectX2 = 0, injectY2 = 0;
 static bool injectLiftOnce = false;
 static unsigned long injectUntilMs = 0;
+// Up to five injected fingers (hil-touch over USB, TestInterfaceSwitch.h);
+// 0 means the one or two above.
+static uint8_t injectCount = 0;
+static int16_t injectXs[Gt911::MAX_POINTS] = {0}, injectYs[Gt911::MAX_POINTS] = {0};
 // The knob holds an injected sample for 400ms. This board needs longer, and
 // the reason is its own snapshot: 1.15MB against the knob's 259KB, roughly
 // a second on the wire. A press that expires while the photograph of it is
@@ -588,6 +595,26 @@ static int holdLastSecondShown = -1;
 static bool holdConsumed = false;
 
 static void setupRenderStack();
+// The touch lines over USB (TestInterfaceSwitch.h): registered at boot,
+// before the network, since a first setup has none.
+static void setupUsbTouch()
+{
+  testInterfaceSwitch.setTouch([](const int16_t *xs, const int16_t *ys, uint8_t n, bool down) {
+    if (n > Gt911::MAX_POINTS) n = Gt911::MAX_POINTS;
+    for (uint8_t i = 0; i < n; i++) injectXs[i] = xs[i], injectYs[i] = ys[i];
+    injectCount = down ? n : 0;
+    injectX = n > 0 ? xs[0] : injectX;
+    injectY = n > 0 ? ys[0] : injectY;
+    injectX2 = n > 1 ? xs[1] : injectX2;
+    injectY2 = n > 1 ? ys[1] : injectY2;
+    injectTwo = down && n >= 2;
+    if (down && !injectDown) contactSampleUs = micros();
+    injectDown = down;
+    injectUntilMs = down ? millis() + TOUCH_INJECT_HOLD_MS : 0;
+    injectLiftOnce = !down;
+  });
+}
+
 static void setupNetworking();
 static void enterSetupMode();
 
@@ -1086,6 +1113,7 @@ static void setupNetworking()
     injectX = x;
     injectY = y;
     injectTwo = false;
+    injectCount = 0;
     if (down && !injectDown) contactSampleUs = micros();
     injectDown = down;
     // A posted lift ends the window rather than extending it, so the
@@ -1100,6 +1128,7 @@ static void setupNetworking()
     injectX2 = x2;
     injectY2 = y2;
     injectTwo = down;
+    injectCount = 0;
     if (down && !injectDown) contactSampleUs = micros();
     injectDown = down;
     injectUntilMs = down ? millis() + TOUCH_INJECT_HOLD_MS : 0;
@@ -1697,6 +1726,7 @@ void setup()
   // After the project is loaded: the idle screen is held as an id and has
   // to be resolved against a project that exists.
   applyDeviceSettings();
+  setupUsbTouch();
   setupNetworking();
 }
 
@@ -2933,7 +2963,11 @@ static Gt911::Status readTouch(int16_t &x, int16_t &y)
     y = injectY;
     touchX2 = injectX2;
     touchY2 = injectY2;
-    touchPointCount = !injectDown ? 0 : injectTwo ? 2 : 1;
+    touchPointCount = !injectDown ? 0 : injectCount > 0 ? injectCount : injectTwo ? 2 : 1;
+    if (injectCount > 0)
+      for (uint8_t i = 0; i < injectCount; i++) touchXs[i] = injectXs[i], touchYs[i] = injectYs[i];
+    else
+      touchXs[0] = injectX, touchYs[0] = injectY, touchXs[1] = injectX2, touchYs[1] = injectY2;
     return injectDown ? Gt911::Touched : Gt911::Lifted;
   }
 
@@ -2945,6 +2979,7 @@ static Gt911::Status readTouch(int16_t &x, int16_t &y)
     x = (int16_t)points[0].x;
     y = (int16_t)points[0].y;
     touchPointCount = n;
+    for (uint8_t i = 0; i < n && i < Gt911::MAX_POINTS; i++) touchXs[i] = (int16_t)points[i].x, touchYs[i] = (int16_t)points[i].y;
     if (n >= 2)
     {
       touchX2 = (int16_t)points[1].x;
@@ -3339,6 +3374,10 @@ void loop()
   loopLastUs = loopNowUs;
   turnValuesUs = turnEnergyUs = turnCameraUs = 0;
   if (restartAtMs && millis() >= restartAtMs) ESP.restart();
+  // The USB lines first, before any branch below returns: a finger held
+  // over USB is lifted from here, and most branches return while a finger
+  // is down (TestInterfaceSwitch.h).
+  testInterfaceSwitch.service();
   if (!setupModeActive && wifi.tick() && noWifiScreenShown)
   {
     noWifiScreenShown = false;
@@ -3982,7 +4021,6 @@ void loop()
   }
   firmwareUpdater.service();
   deviceRequests.service();
-  testInterfaceSwitch.service();
   if (pendingDeploy)
   {
     pendingDeploy = false;
