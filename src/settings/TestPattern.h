@@ -2,8 +2,7 @@
 // The test pattern (designer docs/2026-11-18-device-settings.md decision 11,
 // issue #80): a test picture as on television - the grid and the circle for
 // the geometry, colour bars, R/G/B ramps for the data lines, grey steps,
-// sharpness stripes - with the old built-in project's boxes, and a circle
-// round every finger the touch chip reports, with its number and where it
+// sharpness stripes - and a circle round every finger the touch chip reports, with its number and where it
 // lies. Where each part goes is deviceui::layoutTestPattern's.
 //
 // For the boards that draw into a ClippedCanvas16. Colours are RGB565.
@@ -44,28 +43,6 @@ inline void drawBase(ClippedCanvas16& c, DdfFontStore& fonts, const std::vector<
   c.drawFastVLine(w - 1, 0, h, 0xFFFF);
   c.drawFastHLine(0, h - 1, w, 0xFFFF);
 
-  if (const auto* r = regionOf(items, "circle")) {
-    const int cx = r->x + r->w / 2, cy = r->y + r->h / 2, rad = r->w / 2;
-    for (int t = 0; t < 3; t++) c.drawCircle(cx, cy, rad - t, 0xFFFF);
-    c.drawFastHLine(cx - rad, cy, 2 * rad, 0xFFFF);
-    c.drawFastVLine(cx, cy - rad, 2 * rad, 0xFFFF);
-  }
-
-  // The old built-in project's boxes: red, green over it, blue.
-  struct Box {
-    const char* name;
-    uint16_t fill, stroke;
-  };
-  const Box boxes[] = {{"box red", rgb565(0xc0, 0x28, 0x28), 0xFFFF},
-                       {"box green", rgb565(0x28, 0xa0, 0x28), 0x0000},
-                       {"box blue", rgb565(0x28, 0x50, 0xc8), 0xFFFF}};
-  for (const Box& b : boxes) {
-    if (const auto* r = regionOf(items, b.name)) {
-      c.fillRect(r->x, r->y, r->w, r->h, b.stroke);
-      c.fillRect(r->x + 3, r->y + 3, r->w - 6, r->h - 6, b.fill);
-    }
-  }
-
   if (const auto* r = regionOf(items, "colour bars")) {
     static const uint16_t bars[] = {0xFFFF, 0xFFE0, 0x07FF, 0x07E0, 0xF81F, 0xF800, 0x001F, 0x0000};
     for (int i = 0; i < 8; i++) {
@@ -96,6 +73,14 @@ inline void drawBase(ClippedCanvas16& c, DdfFontStore& fonts, const std::vector<
       for (int x = x0; x + sw <= x1; x += 2 * sw) c.fillRect(x, r->y, sw, r->h, 0x0000);
     }
   }
+  // The circle over all of it (the user, 2026-11-27), the fingers only above.
+  if (const auto* r = regionOf(items, "circle")) {
+    const int cx = r->x + r->w / 2, cy = r->y + r->h / 2, rad = r->w / 2;
+    for (int t = 0; t < 3; t++) c.drawCircle(cx, cy, rad - t, 0xFFFF);
+    c.drawFastHLine(cx - rad, cy, 2 * rad, 0xFFFF);
+    c.drawFastVLine(cx, cy - rad, 2 * rad, 0xFFFF);
+  }
+
   for (const auto& it : items) {
     if (it.kind != deviceui::ItemKind::Text) continue;
     c.fillRoundRect(it.x, it.y, it.w, it.h, it.h / 4, 0x0000);

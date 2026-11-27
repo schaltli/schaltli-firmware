@@ -231,7 +231,7 @@ std::vector<Item> layoutMain(const Status& s, int width, int height, bool round)
   // Bottom row: the firmware small on the left half (a build of one's own
   // is long), «Restart» and «Close» a quarter each on the right.
   const int half = a.w / 2, quarter = a.w / 4;
-  Item corner = make(ItemKind::Corner, Action::None, 0, a.x, bottom, half, row, s.firmware);
+  Item corner = make(ItemKind::Corner, Action::None, 0, a.x, bottom, half, row, "Version: " + s.firmware);
   corner.tone = Tone::Muted;
   out.push_back(corner);
   if (s.hasProject) {
@@ -530,10 +530,6 @@ std::vector<Item> layoutTestPattern(int width, int height, bool round) {
   auto region = [&](const char* name, int x, int y, int w, int h) {
     out.push_back(make(ItemKind::Region, Action::None, 0, a.x + x, a.y + y, w, h, name));
   };
-  const int boxW = W * 3 / 8, boxH = H / 5, boxY = H * 6 / 100;
-  region("box red", W * 5 / 100, boxY, boxW, boxH);
-  region("box green", W / 4, boxY + boxH / 2, boxW, boxH);
-  region("box blue", W - W * 5 / 100 - boxW, boxY, boxW, boxH);
   const int x = W / 10, w = W * 8 / 10;
   region("colour bars", x, H * 40 / 100, w, H * 14 / 100);
   const int rampH = std::max(4, H * 4 / 100), rampStep = std::max(5, H * 45 / 1000);

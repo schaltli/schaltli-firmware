@@ -209,10 +209,11 @@ std::vector<Item> layoutPin(const PinPad& pad, uint32_t now, int width, int heig
 
 // --- The test pattern (decision 11)
 
-// Where its parts lie: Region items named "box red", "box green", "box blue"
-// (the old built-in project's boxes), "colour bars", "ramp red", "ramp
+// Where its parts lie: Region items named "colour bars", "ramp red", "ramp
 // green", "ramp blue", "grey steps", "stripes", "circle" (its bounding
-// square), and the Text TEST_PATTERN_HINT. The grid runs over the whole
+// square, drawn over all the rest), and the Text TEST_PATTERN_HINT. The old
+// built-in project's boxes were here too until the user dropped them
+// (2026-11-27). The grid runs over the whole
 // screen every gridStep pixels.
 std::vector<Item> layoutTestPattern(int width, int height, bool round);
 int gridStep(int width, int height);

@@ -27,10 +27,11 @@ struct Palette {
   uint16_t buttonFill;
   uint16_t accent;      // a marked key, a live «Save»
   uint16_t onAccent;
+  uint16_t alarmFill;   // a button row that warns (the test interface on)
 };
 
-inline Palette light() { return {0xFFFF, 0x2104, 0x6B4D, 0x0580, 0xC800, 0xD69A, 0xE71C, 0x333F, 0xFFFF}; }
-inline Palette dark() { return {0x0841, 0xE73C, 0x9CF3, 0x47E8, 0xFA8A, 0x3186, 0x2945, 0x5D1F, 0x0000}; }
+inline Palette light() { return {0xFFFF, 0x2104, 0x6B4D, 0x0580, 0xC800, 0xD69A, 0xE71C, 0x333F, 0xFFFF, 0xFE79}; }
+inline Palette dark() { return {0x0841, 0xE73C, 0x9CF3, 0x47E8, 0xFA8A, 0x3186, 0x2945, 0x5D1F, 0x0000, 0x4000}; }
 
 inline uint16_t toneColor(const Palette& p, deviceui::Tone tone) {
   switch (tone) {
@@ -87,15 +88,30 @@ inline int drawText(ClippedCanvas16& c, DdfFontStore& fonts, const std::string& 
   return tw;
 }
 
-// A row: its name on the left, its value or state on the right, a line under.
+// The «›» at a button row's right end: two strokes, in the muted colour.
+inline void drawChevron(ClippedCanvas16& c, int cx, int cy, int size, uint16_t color) {
+  for (int t = 0; t < 2; t++) {
+    c.drawLine(cx - size / 2 + t, cy - size, cx + size / 2 + t, cy, color);
+    c.drawLine(cx + size / 2 + t, cy, cx - size / 2 + t, cy + size, color);
+  }
+}
+
+// A tappable row, drawn as a button (the user, 2026-11-27): a rounded face,
+// its name on the left, its value or state on the right, «›» at the end.
+// Rows of the same page stand a little apart, so each reads as its own.
 inline void drawRow(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, const deviceui::Item& it, bool boldName) {
-  const int pad = it.h / 5;
-  const int nameW = drawText(c, fonts, it.label, it.x + pad, it.y, it.w / 2 - pad, it.h, 0.55f, boldName,
+  const int gap = max(2, it.h / 10);
+  const int fy = it.y + gap / 2, fh = it.h - gap;
+  c.fillRoundRect(it.x, fy, it.w, fh, max(4, fh / 4), it.tone == deviceui::Tone::Alarm ? p.alarmFill : p.buttonFill);
+  const int pad = fh / 3;
+  const int chevron = max(4, fh / 6);
+  const int right = it.x + it.w - pad - chevron;
+  drawChevron(c, right, fy + fh / 2, chevron, p.muted);
+  const int nameW = drawText(c, fonts, it.label, it.x + pad, fy, it.w / 2 - pad, fh, 0.6f, boldName,
                              toneColor(p, it.tone), Align::Left);
   const int detailX = it.x + pad + nameW + pad;
-  drawText(c, fonts, it.detail, detailX, it.y, it.x + it.w - pad - detailX, it.h, 0.5f, false, toneColor(p, it.detailTone),
-           Align::Right);
-  c.drawFastHLine(it.x, it.y + it.h - 1, it.w, p.line);
+  drawText(c, fonts, it.detail, detailX, fy, right - chevron - pad / 2 - detailX, fh, 0.55f, false,
+           toneColor(p, it.detailTone), Align::Right);
 }
 
 inline void drawItem(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, const deviceui::Item& it) {
@@ -118,6 +134,8 @@ inline void drawItem(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, 
     case ItemKind::Network: {
       const int bars = atoi(it.detail.c_str());
       const int bw = max(2, it.h / 8), gap = max(1, bw / 2);
+      const int rowGap = max(2, it.h / 10);
+      c.fillRoundRect(it.x, it.y + rowGap / 2, it.w, it.h - rowGap, max(4, (it.h - rowGap) / 4), p.buttonFill);
       const int right = it.x + it.w - it.h / 5;
       for (int b = 0; b < 4; b++) {
         const int bh = it.h * (b + 1) / 6;
@@ -128,7 +146,6 @@ inline void drawItem(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, 
       name.detail.clear();
       name.w = it.w - 4 * (bw + gap) - it.h / 5;
       drawText(c, fonts, it.label, it.x + it.h / 5, it.y, name.w - it.h / 5, it.h, 0.55f, it.marked, p.text, Align::Left);
-      c.drawFastHLine(it.x, it.y + it.h - 1, it.w, p.line);
       break;
     }
     case ItemKind::Region:

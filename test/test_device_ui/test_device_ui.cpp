@@ -128,7 +128,7 @@ void test_main_page_with_a_project() {
     TEST_ASSERT_TRUE(find(items, "Close")->action == Action::Close);
     TEST_ASSERT_TRUE(find(items, "Test interface on")->action == Action::TestInterfaceOff);
     TEST_ASSERT_TRUE(find(items, "Test interface on")->tone == Tone::Alarm);
-    TEST_ASSERT_NOT_NULL(find(items, "fw-2026.11.27.1"));
+    TEST_ASSERT_NOT_NULL(find(items, "Version: fw-2026.11.27.1"));
   }
 }
 
@@ -350,8 +350,7 @@ void test_long_press() {
 // --- The test pattern
 
 void test_test_pattern_layout() {
-  const char* names[] = {"box red", "box green", "box blue", "colour bars", "ramp red", "ramp green",
-                         "ramp blue", "grey steps", "stripes", "circle"};
+  const char* names[] = {"colour bars", "ramp red", "ramp green", "ramp blue", "grey steps", "stripes", "circle"};
   for (const Screen& sc : SCREENS) {
     const auto items = layoutTestPattern(sc.w, sc.h, sc.round);
     checkLayout(items, sc);
