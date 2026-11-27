@@ -13,6 +13,7 @@
 //   hil-hold x y ms     a finger held that long
 //   hil-touch x1 y1 ... up to five fingers, held until hil-release
 //   hil-release         every finger up
+//   hil-ui              what the device settings show, as JSON (setUi)
 //
 // The touch lines need no password and no test interface switched on
 // (designer docs/2026-11-18-device-settings.md, tests): whoever is on USB
@@ -42,6 +43,10 @@ public:
   using TouchFn = std::function<void(const int16_t *xs, const int16_t *ys, uint8_t n, bool down)>;
   void setTouch(TouchFn touch) { touch_ = touch; }
 
+  // What hil-ui prints: the open settings page (deviceui::describe), or ""
+  // when none is open. Answers with no network, as hil-diag does.
+  void setUi(std::function<String()> ui) { ui_ = ui; }
+
 private:
   void run(const String &line);
   void serviceTouch();
@@ -50,6 +55,7 @@ private:
   String line_;
   std::function<String()> diag_;
   TouchFn touch_;
+  std::function<String()> ui_;
   int16_t xs_[MAX_FINGERS] = {0};
   int16_t ys_[MAX_FINGERS] = {0};
   uint8_t fingers_ = 0;        // 0: none down

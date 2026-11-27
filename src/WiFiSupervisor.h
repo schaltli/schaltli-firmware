@@ -92,6 +92,10 @@ public:
   }
 
   bool up() const { return up_; }
+  // Whether begin() was called, the network it tries, how often it came up.
+  bool active() const { return active_; }
+  const String &ssid() const { return ssid_; }
+  uint32_t ups() const { return ups_; }
 
   String report() const
   {

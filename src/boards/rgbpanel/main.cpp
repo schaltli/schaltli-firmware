@@ -106,6 +106,8 @@
 #include "../../project/SwitchShape.h"
 #include "../../project/Keyboard.h"
 #include "../../project/TimePicker.h"
+#include "../../settings/DeviceUi.h"
+#include "../../settings/PanelPainter.h"
 #include "../../DeviceSettings.h"
 #include "project/ObjectTypes.h"
 #include "BoardProfile.h"
@@ -236,6 +238,24 @@ static bool renderPending = false;
 // retained value can arrive before the project is loaded, and must hold for
 // it once it is.
 static bool wantedThemeDark = false;
+
+// The device settings (designer docs/2026-11-18-device-settings.md,
+// settings/DeviceUi.h): a state of their own beside project and popup. While
+// open they own the screen and the touch; MQTT, WiFi and the test interface
+// keep running. `settingsAuto`: opened by the device itself (no project, no
+// WiFi), so it closes itself once both are there.
+static bool settingsOpen = false;
+static bool settingsAuto = false;
+static deviceui::Page settingsPage = deviceui::Page::Main;
+static std::vector<deviceui::Item> settingsItems;
+static std::string settingsDrawn;         // describe() of what is on the glass
+static unsigned long settingsCheckMs = 0; // when the state was last looked at
+static bool settingsContact = false;
+static int16_t settingsDownX = 0, settingsDownY = 0;
+static unsigned long wifiBegunMs = 0;     // 0: no credentials, WiFi never begun
+static unsigned long mqttDownSinceMs = 0;
+// Its own font store: the renderer's belongs to the project, and there may be none.
+static DdfFontStore settingsFonts;
 
 // Shows the loaded project in the wanted variant. Swapped here, drawn by the
 // loop: a change asks for a whole screen (pendingTopicOverflow), because
@@ -599,6 +619,9 @@ static void setupRenderStack();
 // before the network, since a first setup has none.
 static void setupUsbTouch()
 {
+  testInterfaceSwitch.setUi([]() -> String {
+    return settingsOpen ? String(deviceui::describe(settingsPage, settingsItems).c_str()) : String();
+  });
   testInterfaceSwitch.setTouch([](const int16_t *xs, const int16_t *ys, uint8_t n, bool down) {
     if (n > Gt911::MAX_POINTS) n = Gt911::MAX_POINTS;
     for (uint8_t i = 0; i < n; i++) injectXs[i] = xs[i], injectYs[i] = ys[i];
@@ -673,8 +696,14 @@ static void navigatorFollow(int target)
   renderer->setNavigatorScroll(navigatorlayout::scrollToShow(layout, active, renderer->navigatorScroll()));
 }
 
+static void drawSettings();
 static void renderAndPresent(const char *reason)
 {
+  if (settingsOpen)
+  {
+    drawSettings();
+    return;
+  }
   if (!renderer || !canvas) return;
   renderer->clearChartPulseBoxes();
   navigatorFollow(currentScreen);
@@ -777,24 +806,15 @@ static void setupRenderStack()
   }
   else
   {
-    Serial.println(BOARD_LOG "no deployed project - falling back to the built-in fixture");
-    File f = LittleFS.open("/render-smoke.json", "w");
-    if (!f)
-    {
-      Serial.println(BOARD_LOG "could not write the fallback project");
-      return;
-    }
-    f.print(TEST_PROJECT_JSON);
-    f.close();
-    loaded = projectLoader.loadProject("/render-smoke.json");
-  }
-  if (!loaded)
-  {
-    Serial.println(BOARD_LOG "loadProject FAILED");
-    return;
+    // No project: the device settings, on the status screen of #80 (designer
+    // docs/2026-11-18-device-settings.md decision 5). The built-in project of
+    // boxes is gone; its boxes live on in the test pattern.
+    Serial.println(BOARD_LOG "no deployed project - the device settings show it");
+    settingsOpen = true;
+    settingsAuto = true;
   }
   // The theme may have been reported before there was a project to show it.
-  projectLoader.applyThemeVariant(wantedThemeDark);
+  if (loaded) projectLoader.applyThemeVariant(wantedThemeDark);
   Serial.printf(BOARD_LOG "project \"%s\", %ux%u, %u screen(s)\n",
                 projectLoader.getProject().name.c_str(),
                 projectLoader.getProject().screenWidth,
@@ -906,7 +926,6 @@ static WiFiSupervisor wifi;
 static TaskLoad taskLoad;  // ?set=tasks=1
 // Set while "WLAN nicht erreichbar" is on the panel, so the project comes
 // back the moment the link does rather than on the next value.
-static bool noWifiScreenShown = false;
 
 // Local topics (designer contract 2.9): a write to one waits here for loop(),
 // which applies it as an arriving message - after the switch that wrote it
@@ -1014,6 +1033,144 @@ static void applyTopicValue(const String &topic, const String &payload)
   renderPending = true;
 }
 
+// --- The device settings (designer docs/2026-11-18-device-settings.md)
+
+// What the settings show of the device right now.
+static deviceui::Status settingsStatus()
+{
+  deviceui::Status st;
+  st.deviceName = mqttClient.getClientId().c_str();
+  st.firmware = FIRMWARE_BUILD;
+  st.hasProject = projectLoader.isLoaded();
+  st.testInterfaceOn = DeviceSettings::testInterfaceOn();
+  if (wifiBegunMs == 0)
+  {
+    st.wifi = deviceui::WifiState::NotSetUp;
+  }
+  else if (wifi.up())
+  {
+    st.wifi = deviceui::WifiState::Up;
+    st.ssid = WiFi.SSID().c_str();
+    st.ip = WiFi.localIP().toString().c_str();
+    st.rssi = WiFi.RSSI();
+  }
+  else
+  {
+    st.ssid = wifi.ssid().c_str();
+    // Connecting for the first 15 s after it began; after that, or once it
+    // was up and went, it does not answer.
+    st.wifi = (wifi.ups() == 0 && millis() - wifiBegunMs < 15000) ? deviceui::WifiState::Connecting
+                                                                    : deviceui::WifiState::Lost;
+  }
+  if (brokerHost.isEmpty())
+  {
+    st.mqtt = deviceui::MqttState::NotSetUp;
+  }
+  else
+  {
+    st.mqttHost = brokerHost.c_str();
+    st.mqttPort = brokerPort;
+    if (mqttClient.isConnected())
+    {
+      st.mqtt = deviceui::MqttState::Up;
+      mqttDownSinceMs = 0;
+    }
+    else
+    {
+      if (mqttDownSinceMs == 0) mqttDownSinceMs = millis() | 1;
+      // A few seconds to connect once the WiFi is there, then: not reachable.
+      st.mqtt = (wifi.up() && millis() - mqttDownSinceMs < 8000) ? deviceui::MqttState::Connecting
+                                                                 : deviceui::MqttState::Unreachable;
+    }
+  }
+  return st;
+}
+
+static std::vector<deviceui::Item> settingsLayout()
+{
+  const deviceui::Status st = settingsStatus();
+  switch (settingsPage)
+  {
+  default:
+    settingsPage = deviceui::Page::Main;
+    return deviceui::layoutMain(st, PANEL_W, PANEL_H, false);
+  }
+}
+
+static void drawSettings()
+{
+  if (!canvas) return;
+  settingsItems = settingsLayout();
+  const uint32_t t0 = micros();
+  panelpainter::drawPage(*canvas, settingsFonts, wantedThemeDark ? panelpainter::dark() : panelpainter::light(),
+                         settingsItems, PANEL_W, PANEL_H, deviceui::frameBand(PANEL_W, PANEL_H, false));
+  panel.blit(canvas->getBuffer());
+  settingsDrawn = deviceui::describe(settingsPage, settingsItems);
+  Serial.printf("[settings] drew %s in %u ms\n", deviceui::pageName(settingsPage), (unsigned)((micros() - t0) / 1000));
+}
+
+static void settingsAct(const deviceui::Item &item)
+{
+  lastTap = String("settings ") + deviceui::pageName(settingsPage) + ": " + item.label.c_str();
+  Serial.printf("[settings] %s\n", lastTap.c_str());
+  switch (item.action)
+  {
+  case deviceui::Action::Restart:
+    delay(100);
+    ESP.restart();
+    break;
+  case deviceui::Action::Close:
+    if (!projectLoader.isLoaded()) break;
+    settingsOpen = false;
+    settingsAuto = false;
+    renderAndPresent("settings closed");
+    break;
+  case deviceui::Action::TestInterfaceOff:
+    // Off is harmless, so it asks for nothing (decision 15); as hil-off does.
+    DeviceSettings::setTestInterface(false, "");
+    delay(100);
+    ESP.restart();
+    break;
+  default:
+    Serial.printf("[settings] \"%s\" is not built yet\n", item.label.c_str());
+    break;
+  }
+}
+
+// Every pass while the settings are open: the state looked at twice a second
+// and drawn again when what it says changed; a tap acts where it went down
+// and came up on the same item.
+static void settingsLoop()
+{
+  const unsigned long now = millis();
+  if (now - settingsCheckMs >= 500)
+  {
+    settingsCheckMs = now;
+    if (deviceui::describe(settingsPage, settingsLayout()) != settingsDrawn) drawSettings();
+  }
+  static bool swallow = false;
+  if (fingerDown && !settingsContact)
+  {
+    settingsContact = true;
+    settingsDownX = touchX;
+    settingsDownY = touchY;
+    swallow = displayIsOff;  // a first touch on a dark display only wakes it
+    if (displayIsOff) wakeDisplay();
+    lastHumanInputMs = now;
+  }
+  else if (!fingerDown && settingsContact)
+  {
+    settingsContact = false;
+    if (!swallow)
+    {
+      const deviceui::Item *down = deviceui::itemAt(settingsItems, settingsDownX, settingsDownY);
+      const deviceui::Item *up = deviceui::itemAt(settingsItems, touchX, touchY);
+      if (down != nullptr && down == up) settingsAct(*down);
+    }
+    swallow = false;
+  }
+}
+
 static void setupNetworking()
 {
   if (!canvas) return;
@@ -1023,14 +1180,19 @@ static void setupNetworking()
   wifiSetupServer = new WiFiSetupServer(*displayAdapter, configStorage);
 
   WiFiCredentials creds;
-  if (!configStorage.loadWiFiCredentials(creds) || creds.ssid.isEmpty())
+  const bool haveCreds = configStorage.loadWiFiCredentials(creds) && !creds.ssid.isEmpty();
+  if (!haveCreds)
   {
-    Serial.println(BOARD_LOG "no WiFi credentials - starting setup AP");
-    setupModeActive = true;
-    wifiSetupServer->startAP();
-    return;
+    // No access point any more (decision 1): the settings say WiFi is not
+    // set up, and everything below is set up all the same - it binds without
+    // an address, and starts working once the WiFi does.
+    Serial.println(BOARD_LOG "no WiFi credentials - the device settings show it");
+    settingsOpen = true;
+    settingsAuto = true;
+    drawSettings();
   }
-
+  else
+  {
   Serial.printf(BOARD_LOG "connecting to \"%s\"\n", creds.ssid.c_str());
   // WiFiSupervisor turns the radio's power save off, as the knob has had it
   // since 2026-08-24 - a cross-device building block this port never copied.
@@ -1047,21 +1209,27 @@ static void setupNetworking()
     Serial.printf(BOARD_LOG "WiFi held back %us by ?set=latewifi\n", (unsigned)lateWifiSeconds);
   }
   wifi.begin(creds.ssid, creds.password, holdBackMs);
+  wifiBegunMs = millis();
+  if (wifiBegunMs == 0) wifiBegunMs = 1;
   for (int i = 0; i < 40 && !wifi.up(); i++)
   {
     wifi.tick();
     delay(250);
+  }
   }
 
   // A wait, not a verdict. Everything below is set up either way - the
   // server binds without an address and MQTT retries on its own - because
   // returning here is what left a board on the network with nothing
   // listening until its next restart (2026-09-14, hil/late-wifi.js).
-  if (!wifi.up())
+  if (haveCreds && !wifi.up())
   {
+    // The settings while it keeps trying (decision 5); the project comes
+    // back when the WiFi does.
     Serial.println(BOARD_LOG "no WiFi yet - carrying on, the supervisor keeps trying");
-    displayAdapter->showLines({"WLAN nicht erreichbar", creds.ssid});
-    noWifiScreenShown = true;
+    if (!settingsOpen) settingsAuto = true;
+    settingsOpen = true;
+    drawSettings();
   }
 
   // The snapshot endpoint reads this canvas directly, which is what gives
@@ -1249,6 +1417,7 @@ static void setupNetworking()
     out += FirmwareImage::debugLine();
     out += panel.report();
     out += "  last tap: " + lastTap + "\n";
+    if (settingsOpen) out += String("  settings: ") + deviceui::describe(settingsPage, settingsItems).c_str() + "\n";
     out += "  popup: " + (openPopup >= 0 ? String("open, index ") + String(openPopup) : String("none open")) +
            " - last: " + lastPopup + "\n";
     out += "  last feedback: " + lastFeedback + "\n";
@@ -1778,7 +1947,7 @@ static int switchSegmentFor(const ScreenObject *hit, int16_t x, int16_t objX)
 static void renderRegion(int16_t rx, int16_t ry, int16_t rw, int16_t rh, const char *reason,
                          bool present = true)
 {
-  if (!renderer || !canvas || rw <= 0 || rh <= 0) return;
+  if (settingsOpen || !renderer || !canvas || rw <= 0 || rh <= 0) return;
   const uint32_t t0 = micros();
   renderer->renderScreenRegion(activeScreen(), rx, ry, rw, rh,
                                pressedButtonId, pendingSwitchId, pendingSwitchIndex,
@@ -3378,9 +3547,11 @@ void loop()
   // over USB is lifted from here, and most branches return while a finger
   // is down (TestInterfaceSwitch.h).
   testInterfaceSwitch.service();
-  if (!setupModeActive && wifi.tick() && noWifiScreenShown)
+  if (!setupModeActive && wifi.tick() && settingsOpen && settingsAuto && projectLoader.isLoaded())
   {
-    noWifiScreenShown = false;
+    // Opened by the device for a missing WiFi: closed again now it is back.
+    settingsOpen = false;
+    settingsAuto = false;
     renderAndPresent("wifi up");
   }
 
@@ -3617,9 +3788,17 @@ void loop()
     return;
   }
 
+  // The device settings take every contact while they are open
+  // (designer docs/2026-11-18-device-settings.md); the network below keeps
+  // running, so a deploy still arrives.
+  if (settingsOpen)
+  {
+    settingsLoop();
+    holdActive = false;
+  }
   // The reserved setup hold, checked before anything else can claim this
   // contact.
-  if (fingerDown)
+  else if (fingerDown)
   {
     if (!holdActive)
     {

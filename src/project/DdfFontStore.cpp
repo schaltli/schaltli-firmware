@@ -125,6 +125,23 @@ String DdfFontStore::defaultFontId() {
   return index_.firstId;
 }
 
+String DdfFontStore::faceFor(int maxLine, bool bold) {
+  if (!ensureIndex()) return String();
+  return fontindex::pickFace(index_, maxLine, bold);
+}
+
+int DdfFontStore::ascentOf(const String& fontId) {
+  if (!ensureIndex()) return 0;
+  const auto it = index_.faceById.find(fontId);
+  return it == index_.faceById.end() ? 0 : it->second.ascent;
+}
+
+int DdfFontStore::lineOf(const String& fontId) {
+  if (!ensureIndex()) return 0;
+  const auto it = index_.faceById.find(fontId);
+  return it == index_.faceById.end() ? 0 : it->second.line();
+}
+
 String DdfFontStore::drawnId(const String& fontId) {
   if (!ensureIndex()) return String();
   return fontindex::resolve(index_, fontId);

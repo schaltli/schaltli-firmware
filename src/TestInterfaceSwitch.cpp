@@ -120,6 +120,25 @@ void TestInterfaceSwitch::run(const String &line)
     Serial.printf("[hil] test interface %s\n", DeviceSettings::testInterfaceOn() ? "on" : "off");
     return;
   }
+  if (line == "hil-ui")
+  {
+    const String ui = ui_ ? ui_() : String();
+    if (!ui.length())
+    {
+      Serial.println("[hil] ui none");
+      return;
+    }
+    // In pieces, each flushed: a long line written at once loses bytes on
+    // the S3's own USB when its buffer fills.
+    Serial.print("[hil] ui ");
+    for (unsigned i = 0; i < ui.length(); i += 64)
+    {
+      Serial.print(ui.substring(i, i + 64));
+      Serial.flush();
+    }
+    Serial.println();
+    return;
+  }
   if (line == "hil-diag")
   {
     Serial.printf("[hil] diag uptime %lu ms, wifi status %d rssi %d ip %s, internal free %u largest %u min %u, psram free %u, tasks %u%s%s\n",

@@ -91,6 +91,38 @@ void test_the_4_inch() { board("ddf-source-waveshare4/device.json"); }
 void test_the_4v3b() { board("ddf-source-waveshare4v3b/device.json"); }
 void test_the_7_inch() { board("ddf-source-waveshare7/device.json"); }
 
+// The device settings' fonts (pickFace): the family the DDF declares first,
+// the tallest line that fits, the weight asked for; the smallest when none
+// fits. On every board, from its own description.
+static Index indexOf(const char* path) {
+  JsonDocument doc;
+  TEST_ASSERT_FALSE(deserializeJson(doc, readFile(path)));
+  Index index;
+  fontindex::read(doc["fonts"].as<JsonArrayConst>(), index);
+  return index;
+}
+
+void test_pick_face() {
+  Index index = indexOf("ddf-source-waveshare4v3b/device.json");
+  // Roboto, declared first; lines 15 18 22 23 31 42 62.
+  TEST_ASSERT_EQUAL_STRING("font-roboto-c18", fontindex::pickFace(index, 40, false).c_str());
+  TEST_ASSERT_EQUAL_STRING("font-robotob-c18", fontindex::pickFace(index, 40, true).c_str());
+  TEST_ASSERT_EQUAL_STRING("font-roboto-c37", fontindex::pickFace(index, 100, false).c_str());
+  TEST_ASSERT_EQUAL_STRING("font-roboto-c9", fontindex::pickFace(index, 3, false).c_str());
+  TEST_ASSERT_EQUAL_INT(31, index.faceById["font-roboto-c18"].line());
+  // The PaperS3's own family, Helvetica, never another.
+  Index paper = indexOf("ddf-source-papers3/device.json");
+  const std::string p = fontindex::pickFace(paper, 30, false);
+  TEST_ASSERT_EQUAL_STRING("Helvetica", paper.faceById[p].family.c_str());
+  TEST_ASSERT_FALSE(paper.faceById[p].bold);
+  // No metrics declared: nothing to pick.
+  JsonDocument doc;
+  TEST_ASSERT_FALSE(deserializeJson(doc, SMALL));
+  Index small;
+  fontindex::read(doc["fonts"].as<JsonArrayConst>(), small);
+  TEST_ASSERT_EQUAL_STRING("", fontindex::pickFace(small, 30, false).c_str());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_declared_draws_as_itself);
@@ -99,5 +131,6 @@ int main(int, char**) {
   RUN_TEST(test_the_4_inch);
   RUN_TEST(test_the_4v3b);
   RUN_TEST(test_the_7_inch);
+  RUN_TEST(test_pick_face);
   return UNITY_END();
 }

@@ -353,6 +353,7 @@ void test_describe() {
   TEST_ASSERT_TRUE(json.find("\"label\":\"WiFi\"") != std::string::npos);
   TEST_ASSERT_TRUE(json.find("\"action\":\"open-test-pattern\"") != std::string::npos);
   TEST_ASSERT_TRUE(json.find("fw \\\"x\\\"") != std::string::npos);
+  TEST_ASSERT_TRUE(json.find("\"label\":\"WiFi\",\"detail\":\"Not set up\",\"tone\":\"normal\",\"detailTone\":\"alarm\"") != std::string::npos);
 }
 
 int main(int, char**) {

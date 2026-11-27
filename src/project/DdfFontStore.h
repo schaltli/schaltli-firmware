@@ -60,6 +60,13 @@ public:
   // missing still can.
   String defaultFontId();
 
+  // A font for text the firmware draws with no project to name one (the
+  // device settings): fontindex::pickFace over this DDF. "" when it
+  // declares no metrics. ascentOf/lineOf give its declared metrics.
+  String faceFor(int maxLine, bool bold);
+  int ascentOf(const String& fontId);
+  int lineOf(const String& fontId);
+
 private:
   bool ensureIndex();
 

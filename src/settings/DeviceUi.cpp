@@ -84,6 +84,15 @@ const char* kindName(ItemKind k) {
   return "";
 }
 
+const char* toneName(Tone t) {
+  switch (t) {
+    case Tone::Muted: return "muted";
+    case Tone::Good: return "good";
+    case Tone::Alarm: return "alarm";
+    default: return "normal";
+  }
+}
+
 const char* actionName(Action a) {
   switch (a) {
     case Action::None: return "none";
@@ -218,16 +227,17 @@ std::vector<Item> layoutMain(const Status& s, int width, int height, bool round)
     y += entryH;
   }
 
-  // Bottom row: the firmware small on the left, «Restart» and «Close».
-  const int third = a.w / 3;
-  Item corner = make(ItemKind::Corner, Action::None, 0, a.x, bottom, third, row, s.firmware);
+  // Bottom row: the firmware small on the left half (a build of one's own
+  // is long), «Restart» and «Close» a quarter each on the right.
+  const int half = a.w / 2, quarter = a.w / 4;
+  Item corner = make(ItemKind::Corner, Action::None, 0, a.x, bottom, half, row, s.firmware);
   corner.tone = Tone::Muted;
   out.push_back(corner);
   if (s.hasProject) {
-    out.push_back(make(ItemKind::Button, Action::Restart, 0, a.x + third, bottom, third, row, "Restart"));
-    out.push_back(make(ItemKind::Button, Action::Close, 0, a.x + 2 * third, bottom, a.w - 2 * third, row, "Close"));
+    out.push_back(make(ItemKind::Button, Action::Restart, 0, a.x + half, bottom, quarter, row, "Restart"));
+    out.push_back(make(ItemKind::Button, Action::Close, 0, a.x + half + quarter, bottom, a.w - half - quarter, row, "Close"));
   } else {
-    out.push_back(make(ItemKind::Button, Action::Restart, 0, a.x + 2 * third, bottom, a.w - 2 * third, row, "Restart"));
+    out.push_back(make(ItemKind::Button, Action::Restart, 0, a.x + a.w - quarter, bottom, quarter, row, "Restart"));
   }
   return out;
 }
@@ -567,7 +577,8 @@ std::string describe(Page page, const std::vector<Item>& items) {
     if (i) out += ",";
     out += "{\"kind\":\"" + std::string(kindName(it.kind)) + "\",\"action\":\"" + actionName(it.action) +
            "\",\"index\":" + std::to_string(it.index) + ",\"label\":\"" + escapeJson(it.label) + "\",\"detail\":\"" +
-           escapeJson(it.detail) + "\",\"x\":" + std::to_string(it.x) + ",\"y\":" + std::to_string(it.y) +
+           escapeJson(it.detail) + "\",\"tone\":\"" + toneName(it.tone) + "\",\"detailTone\":\"" +
+           toneName(it.detailTone) + "\",\"marked\":" + (it.marked ? "true" : "false") + ",\"x\":" + std::to_string(it.x) + ",\"y\":" + std::to_string(it.y) +
            ",\"w\":" + std::to_string(it.w) + ",\"h\":" + std::to_string(it.h) + "}";
   }
   out += "]}";

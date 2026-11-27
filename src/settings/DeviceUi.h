@@ -228,7 +228,7 @@ struct LongPress {
 const Item* itemAt(const std::vector<Item>& items, int px, int py);
 
 // The page as JSON, for a test to tap by labels:
-// {"page":"main","items":[{"kind","action","index","label","detail","x","y","w","h"}]}
+// {"page":"main","items":[{"kind","action","index","label","detail","tone","detailTone","marked","x","y","w","h"}]}
 std::string describe(Page page, const std::vector<Item>& items);
 const char* pageName(Page page);
 
