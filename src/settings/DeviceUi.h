@@ -72,6 +72,7 @@ enum class ItemKind {
   Choice,  // a value that a tap moves to the next one
   Network, // a row of the WiFi list
   Key,     // a key of the PIN pad
+  Region,  // a part of the test pattern: drawn by its painter, described for HIL
 };
 
 enum class Action {
@@ -206,20 +207,35 @@ enum class PinOutcome { None, Accepted, Wrong, Locked };
 PinOutcome pressPin(PinPad& pad, Action key, int digit, const std::string& pin, uint32_t now);
 std::vector<Item> layoutPin(const PinPad& pad, uint32_t now, int width, int height, bool round);
 
+// --- The test pattern (decision 11)
+
+// Where its parts lie: Region items named "box red", "box green", "box blue"
+// (the old built-in project's boxes), "colour bars", "ramp red", "ramp
+// green", "ramp blue", "grey steps", "stripes", "circle" (its bounding
+// square), and the Text TEST_PATTERN_HINT. The grid runs over the whole
+// screen every gridStep pixels.
+std::vector<Item> layoutTestPattern(int width, int height, bool round);
+int gridStep(int width, int height);
+// The radius of the circle drawn round each finger.
+int fingerRadius(int width, int height);
+
 // --- The test pattern's way back (decision 11)
 
-constexpr uint32_t LONG_PRESS_MS = 1000;
+constexpr uint32_t LONG_PRESS_MS = 2000;
 constexpr int LONG_PRESS_DRIFT = 40;
 
-// A finger held still this long anywhere goes back; one that moves further
-// than the drift, or lifts before, does not.
+// One finger held still this long anywhere goes back; one that moves further
+// than the drift, or lifts before, does not - nor does a press that had more
+// than one finger at any moment: the pattern is for laying fingers on it and
+// watching them, and several held a while must not close it (2026-11-27).
 struct LongPress {
   bool down = false;
   bool fired = false;
   int x = 0, y = 0;
   uint32_t since = 0;
-  // Feed every touch sample; true once, when the press is long enough.
-  bool sample(bool touching, int px, int py, uint32_t now);
+  // Feed every touch sample: how many fingers, the first one's place. True
+  // once, when the press is long enough.
+  bool sample(int fingers, int px, int py, uint32_t now);
 };
 
 // --- Hit testing and description

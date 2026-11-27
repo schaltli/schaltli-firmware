@@ -328,18 +328,50 @@ void test_pin_pad_layout() {
 
 void test_long_press() {
   LongPress lp;
-  TEST_ASSERT_FALSE(lp.sample(true, 100, 100, 0));
-  TEST_ASSERT_FALSE(lp.sample(true, 110, 105, 999));
-  TEST_ASSERT_TRUE(lp.sample(true, 110, 105, 1000));
-  TEST_ASSERT_FALSE(lp.sample(true, 110, 105, 3000));  // once
-  lp.sample(false, 0, 0, 3100);
+  TEST_ASSERT_FALSE(lp.sample(1, 100, 100, 0));
+  TEST_ASSERT_FALSE(lp.sample(1, 110, 105, 1999));
+  TEST_ASSERT_TRUE(lp.sample(1, 110, 105, 2000));
+  TEST_ASSERT_FALSE(lp.sample(1, 110, 105, 5000));  // once
+  lp.sample(0, 0, 0, 5100);
   // A short tap does nothing.
-  TEST_ASSERT_FALSE(lp.sample(true, 50, 50, 4000));
-  TEST_ASSERT_FALSE(lp.sample(false, 0, 0, 4300));
+  TEST_ASSERT_FALSE(lp.sample(1, 50, 50, 6000));
+  TEST_ASSERT_FALSE(lp.sample(0, 0, 0, 6300));
   // A finger that moves away does not go back, however long it stays.
-  TEST_ASSERT_FALSE(lp.sample(true, 50, 50, 5000));
-  TEST_ASSERT_FALSE(lp.sample(true, 100, 50, 5200));
-  TEST_ASSERT_FALSE(lp.sample(true, 100, 50, 7000));
+  TEST_ASSERT_FALSE(lp.sample(1, 50, 50, 7000));
+  TEST_ASSERT_FALSE(lp.sample(1, 100, 50, 7200));
+  TEST_ASSERT_FALSE(lp.sample(1, 100, 50, 10000));
+  lp.sample(0, 0, 0, 10100);
+  // Three fingers held a long while: watched, not closed - nor once two lift.
+  TEST_ASSERT_FALSE(lp.sample(3, 200, 200, 11000));
+  TEST_ASSERT_FALSE(lp.sample(3, 200, 200, 15000));
+  TEST_ASSERT_FALSE(lp.sample(1, 200, 200, 18000));
+}
+
+// --- The test pattern
+
+void test_test_pattern_layout() {
+  const char* names[] = {"box red", "box green", "box blue", "colour bars", "ramp red", "ramp green",
+                         "ramp blue", "grey steps", "stripes", "circle"};
+  for (const Screen& sc : SCREENS) {
+    const auto items = layoutTestPattern(sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    for (const char* n : names) {
+      const Item* r = find(items, n);
+      TEST_ASSERT_NOT_NULL_MESSAGE(r, n);
+      TEST_ASSERT_TRUE(r->kind == ItemKind::Region);
+      TEST_ASSERT_TRUE(r->action == Action::None);  // a tap on the pattern does nothing
+    }
+    TEST_ASSERT_NOT_NULL(find(items, TEST_PATTERN_HINT));
+    // The ramps, greys and stripes one under the other, none overlapping.
+    const char* stack[] = {"colour bars", "ramp red", "ramp green", "ramp blue", "grey steps", "stripes", TEST_PATTERN_HINT};
+    for (int i = 0; i + 1 < 7; i++) TEST_ASSERT_TRUE_MESSAGE(find(items, stack[i])->y + find(items, stack[i])->h <= find(items, stack[i + 1])->y, stack[i]);
+    // The circle round, centred.
+    const Item* c = find(items, "circle");
+    TEST_ASSERT_EQUAL(c->w, c->h);
+    TEST_ASSERT_TRUE(abs(c->x + c->w / 2 - sc.w / 2) <= 1 && abs(c->y + c->h / 2 - sc.h / 2) <= 1);
+  }
+  TEST_ASSERT_EQUAL(48, gridStep(800, 480));
+  TEST_ASSERT_EQUAL(34, fingerRadius(800, 480));
 }
 
 // --- Description
@@ -372,6 +404,7 @@ int main(int, char**) {
   RUN_TEST(test_pin_locks_for_a_minute_after_three_wrong);
   RUN_TEST(test_pin_pad_layout);
   RUN_TEST(test_long_press);
+  RUN_TEST(test_test_pattern_layout);
   RUN_TEST(test_describe);
   return UNITY_END();
 }

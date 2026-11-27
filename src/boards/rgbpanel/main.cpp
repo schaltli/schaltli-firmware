@@ -108,6 +108,7 @@
 #include "../../project/TimePicker.h"
 #include "../../settings/DeviceUi.h"
 #include "../../settings/PanelPainter.h"
+#include "../../settings/TestPattern.h"
 #include "../../DeviceSettings.h"
 #include "project/ObjectTypes.h"
 #include "BoardProfile.h"
@@ -256,6 +257,16 @@ static unsigned long wifiBegunMs = 0;     // 0: no credentials, WiFi never begun
 static unsigned long mqttDownSinceMs = 0;
 // Its own font store: the renderer's belongs to the project, and there may be none.
 static DdfFontStore settingsFonts;
+// A lift that must not act: after a touch that only woke the display, and
+// after the long press that left the test pattern.
+static bool settingsSwallow = false;
+// The test pattern without fingers, kept while it is open so a finger that
+// moves costs a copy and its circles, not the whole pattern (PSRAM).
+static uint16_t *patternBase = nullptr;
+static uint8_t patternFingers = 0;
+static int16_t patternXs[Gt911::MAX_POINTS] = {0}, patternYs[Gt911::MAX_POINTS] = {0};
+static unsigned long patternDrawnMs = 0;
+static deviceui::LongPress patternBack;
 
 // Shows the loaded project in the wanted variant. Swapped here, drawn by the
 // loop: a change asks for a whole screen (pendingTopicOverflow), because
@@ -1091,6 +1102,8 @@ static std::vector<deviceui::Item> settingsLayout()
   const deviceui::Status st = settingsStatus();
   switch (settingsPage)
   {
+  case deviceui::Page::TestPattern:
+    return deviceui::layoutTestPattern(PANEL_W, PANEL_H, false);
   default:
     settingsPage = deviceui::Page::Main;
     return deviceui::layoutMain(st, PANEL_W, PANEL_H, false);
@@ -1102,6 +1115,18 @@ static void drawSettings()
   if (!canvas) return;
   settingsItems = settingsLayout();
   const uint32_t t0 = micros();
+  if (settingsPage == deviceui::Page::TestPattern)
+  {
+    testpattern::drawBase(*canvas, settingsFonts, settingsItems, PANEL_W, PANEL_H);
+    const size_t bytes = (size_t)PANEL_W * PANEL_H * sizeof(uint16_t);
+    if (patternBase == nullptr) patternBase = (uint16_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+    if (patternBase != nullptr) memcpy(patternBase, canvas->getBuffer(), bytes);
+    testpattern::drawFingers(*canvas, settingsFonts, patternXs, patternYs, patternFingers, PANEL_W, PANEL_H);
+    panel.blit(canvas->getBuffer());
+    settingsDrawn = deviceui::describe(settingsPage, settingsItems);
+    Serial.printf("[settings] drew test-pattern in %u ms\n", (unsigned)((micros() - t0) / 1000));
+    return;
+  }
   panelpainter::drawPage(*canvas, settingsFonts, wantedThemeDark ? panelpainter::dark() : panelpainter::light(),
                          settingsItems, PANEL_W, PANEL_H, deviceui::frameBand(PANEL_W, PANEL_H, false));
   panel.blit(canvas->getBuffer());
@@ -1125,6 +1150,11 @@ static void settingsAct(const deviceui::Item &item)
     settingsAuto = false;
     renderAndPresent("settings closed");
     break;
+  case deviceui::Action::OpenTestPattern:
+    settingsPage = deviceui::Page::TestPattern;
+    patternFingers = 0;
+    drawSettings();
+    break;
   case deviceui::Action::TestInterfaceOff:
     // Off is harmless, so it asks for nothing (decision 15); as hil-off does.
     DeviceSettings::setTestInterface(false, "");
@@ -1140,34 +1170,73 @@ static void settingsAct(const deviceui::Item &item)
 // Every pass while the settings are open: the state looked at twice a second
 // and drawn again when what it says changed; a tap acts where it went down
 // and came up on the same item.
+// The test pattern's pass: every finger drawn where it lies, as often as the
+// panel takes it; a long press anywhere goes back (decision 11).
+static void testPatternLoop(unsigned long now)
+{
+  if (fingerDown)
+  {
+    if (displayIsOff) wakeDisplay();
+    lastHumanInputMs = now;
+  }
+  if (patternBack.sample(fingerDown ? max<int>(1, touchPointCount) : 0, touchX, touchY, now))
+  {
+    settingsPage = deviceui::Page::Main;
+    if (patternBase != nullptr) heap_caps_free(patternBase);
+    patternBase = nullptr;
+    // The finger that held is still down: its lift must not tap the main page.
+    settingsContact = true;
+    settingsSwallow = true;
+    lastTap = "settings test-pattern: long press, back";
+    Serial.println("[settings] test pattern: long press, back to the main page");
+    drawSettings();
+    return;
+  }
+  const uint8_t n = fingerDown ? (touchPointCount > 0 ? min<uint8_t>(touchPointCount, Gt911::MAX_POINTS) : 1) : 0;
+  bool changed = n != patternFingers;
+  for (uint8_t i = 0; i < n && !changed; i++) changed = patternXs[i] != touchXs[i] || patternYs[i] != touchYs[i];
+  if (!changed || now - patternDrawnMs < 33 || patternBase == nullptr) return;
+  patternFingers = n;
+  for (uint8_t i = 0; i < n; i++) patternXs[i] = touchXs[i], patternYs[i] = touchYs[i];
+  if (n == 1 && touchPointCount == 0) patternXs[0] = touchX, patternYs[0] = touchY;
+  memcpy(canvas->getBuffer(), patternBase, (size_t)PANEL_W * PANEL_H * sizeof(uint16_t));
+  testpattern::drawFingers(*canvas, settingsFonts, patternXs, patternYs, patternFingers, PANEL_W, PANEL_H);
+  panel.blit(canvas->getBuffer());
+  patternDrawnMs = now;
+}
+
 static void settingsLoop()
 {
   const unsigned long now = millis();
+  if (settingsPage == deviceui::Page::TestPattern)
+  {
+    testPatternLoop(now);
+    return;
+  }
   if (now - settingsCheckMs >= 500)
   {
     settingsCheckMs = now;
     if (deviceui::describe(settingsPage, settingsLayout()) != settingsDrawn) drawSettings();
   }
-  static bool swallow = false;
   if (fingerDown && !settingsContact)
   {
     settingsContact = true;
     settingsDownX = touchX;
     settingsDownY = touchY;
-    swallow = displayIsOff;  // a first touch on a dark display only wakes it
+    settingsSwallow = displayIsOff;  // a first touch on a dark display only wakes it
     if (displayIsOff) wakeDisplay();
     lastHumanInputMs = now;
   }
   else if (!fingerDown && settingsContact)
   {
     settingsContact = false;
-    if (!swallow)
+    if (!settingsSwallow)
     {
       const deviceui::Item *down = deviceui::itemAt(settingsItems, settingsDownX, settingsDownY);
       const deviceui::Item *up = deviceui::itemAt(settingsItems, touchX, touchY);
       if (down != nullptr && down == up) settingsAct(*down);
     }
-    swallow = false;
+    settingsSwallow = false;
   }
 }
 

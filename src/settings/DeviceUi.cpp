@@ -80,6 +80,7 @@ const char* kindName(ItemKind k) {
     case ItemKind::Choice: return "choice";
     case ItemKind::Network: return "network";
     case ItemKind::Key: return "key";
+    case ItemKind::Region: return "region";
   }
   return "";
 }
@@ -516,10 +517,42 @@ std::vector<Item> layoutPin(const PinPad& pad, uint32_t now, int width, int heig
   return out;
 }
 
+// --- The test pattern
+
+int gridStep(int width, int height) { return std::max(8, std::min(width, height) / 10); }
+int fingerRadius(int width, int height) { return std::max(10, std::min(width, height) / 14); }
+
+std::vector<Item> layoutTestPattern(int width, int height, bool round) {
+  std::vector<Item> out;
+  // A rectangular screen uses all of it; a round one the square inside.
+  const Area a = round ? contentArea(width, height, true) : Area{0, 0, width, height};
+  const int W = a.w, H = a.h;
+  auto region = [&](const char* name, int x, int y, int w, int h) {
+    out.push_back(make(ItemKind::Region, Action::None, 0, a.x + x, a.y + y, w, h, name));
+  };
+  const int boxW = W * 3 / 8, boxH = H / 5, boxY = H * 6 / 100;
+  region("box red", W * 5 / 100, boxY, boxW, boxH);
+  region("box green", W / 4, boxY + boxH / 2, boxW, boxH);
+  region("box blue", W - W * 5 / 100 - boxW, boxY, boxW, boxH);
+  const int x = W / 10, w = W * 8 / 10;
+  region("colour bars", x, H * 40 / 100, w, H * 14 / 100);
+  const int rampH = std::max(4, H * 4 / 100), rampStep = std::max(5, H * 45 / 1000);
+  region("ramp red", x, H * 55 / 100, w, rampH);
+  region("ramp green", x, H * 55 / 100 + rampStep, w, rampH);
+  region("ramp blue", x, H * 55 / 100 + 2 * rampStep, w, rampH);
+  region("grey steps", x, H * 69 / 100, w, std::max(4, H * 5 / 100));
+  region("stripes", x, H * 75 / 100, w, std::max(4, H * 5 / 100));
+  const int r = std::min(W, H) * 46 / 100;
+  region("circle", W / 2 - r, H / 2 - r, 2 * r, 2 * r);
+  Item hint = make(ItemKind::Text, Action::None, 0, a.x + x, a.y + H * 84 / 100, w, std::max(12, H * 8 / 100), TEST_PATTERN_HINT);
+  out.push_back(hint);
+  return out;
+}
+
 // --- The long press
 
-bool LongPress::sample(bool touching, int px, int py, uint32_t now) {
-  if (!touching) {
+bool LongPress::sample(int fingers, int px, int py, uint32_t now) {
+  if (fingers <= 0) {
     down = false;
     fired = false;
     return false;
@@ -533,6 +566,10 @@ bool LongPress::sample(bool touching, int px, int py, uint32_t now) {
     return false;
   }
   if (fired) return false;
+  if (fingers > 1) {
+    fired = true;  // several fingers: this press goes back no more
+    return false;
+  }
   const int dx = px - x, dy = py - y;
   if (dx * dx + dy * dy > LONG_PRESS_DRIFT * LONG_PRESS_DRIFT) {
     fired = true;  // moved: this press goes back no more

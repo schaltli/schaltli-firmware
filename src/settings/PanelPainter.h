@@ -131,6 +131,8 @@ inline void drawItem(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, 
       c.drawFastHLine(it.x, it.y + it.h - 1, it.w, p.line);
       break;
     }
+    case ItemKind::Region:
+      break;  // the test pattern's, drawn by TestPattern.h
     case ItemKind::Button:
     case ItemKind::Key: {
       const int inset = max(2, it.h / 12);
