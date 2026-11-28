@@ -255,6 +255,12 @@ static const uint32_t SETTINGS_KEEP_MAGIC = 0x5E77135Eu;
 RTC_NOINIT_ATTR uint32_t settingsKeepMagic;
 // The Display page (tasks/device-settings-todo.md F7).
 static deviceui::DisplayForm displayForm;
+// The PIN (F9, designer docs/2026-11-18-device-settings.md decision 8): the
+// pad, its wrong count and lock kept across openings - closing and opening
+// again does not buy three more tries - and whether it was given since the
+// settings opened.
+static deviceui::PinPad pinPad;
+static bool pinPassed = false;
 static deviceui::Page settingsPage = deviceui::Page::Main;
 static std::vector<deviceui::Item> settingsItems;
 static std::string settingsDrawn;         // describe() of what is on the glass
@@ -828,6 +834,16 @@ static void applyDeviceSettings()
                 (unsigned)(displayOffAfterMs / 1000), idleScreenId.c_str());
 }
 
+// The page the settings open on: the PIN pad where the installed project
+// has a PIN not yet given, else the main page. A device with no project has
+// no PIN - a first setup is always free.
+static deviceui::Page settingsFirstPage()
+{
+  const bool pin = projectLoader.isLoaded() && !projectLoader.getProject().settingsPin.isEmpty() && !pinPassed;
+  if (pin) pinPad.entered.clear();
+  return pin ? deviceui::Page::Pin : deviceui::Page::Main;
+}
+
 static void setupRenderStack()
 {
   if (!LittleFS.begin(true))
@@ -855,6 +871,7 @@ static void setupRenderStack()
       Serial.println(BOARD_LOG "the device settings were open - open again, the project behind them");
       settingsOpen = true;
       settingsAuto = false;
+      settingsPage = settingsFirstPage();
     }
   }
   else
@@ -1154,6 +1171,8 @@ static std::vector<deviceui::Item> settingsLayout()
     return deviceui::layoutMqtt(mqttForm, PANEL_W, PANEL_H, false);
   case deviceui::Page::Display:
     return deviceui::layoutDisplay(displayForm, PANEL_W, PANEL_H, false);
+  case deviceui::Page::Pin:
+    return deviceui::layoutPin(pinPad, millis(), PANEL_W, PANEL_H, false);
   case deviceui::Page::MqttField:
     return deviceui::layoutKeyboard(mqttKeys, deviceui::fieldName(mqttField), mqttField == deviceui::MqttField::Password,
                                     PANEL_W, PANEL_H, false);
@@ -1346,7 +1365,7 @@ static void settingsOpenByHand()
   if (settingsOpen) return;
   settingsOpen = true;
   settingsAuto = false;
-  settingsPage = deviceui::Page::Main;
+  settingsPage = settingsFirstPage();
   if (projectLoader.isLoaded()) settingsKeepMagic = SETTINGS_KEEP_MAGIC;
   openPopup = -1;
   forgetTouchFeedback();
@@ -1363,6 +1382,7 @@ static void settingsClose(const char *why)
   settingsPage = deviceui::Page::Main;
   wifiTrying = false;
   mqttTrying = false;
+  pinPassed = false;
   if (!projectLoader.isLoaded())
   {
     Serial.printf("[settings] %s: no project to go back to, the main page\n", why);
@@ -1423,6 +1443,25 @@ static void settingsAct(const deviceui::Item &item)
     displayOpen();
     drawSettings();
     break;
+  case deviceui::Action::PinDigit:
+  case deviceui::Action::PinBackspace:
+  case deviceui::Action::PinOk:
+  {
+    const std::string pin = projectLoader.getProject().settingsPin.c_str();
+    const deviceui::PinOutcome outcome = deviceui::pressPin(pinPad, item.action, item.index, pin, millis());
+    if (outcome == deviceui::PinOutcome::Accepted)
+    {
+      pinPassed = true;
+      settingsPage = deviceui::Page::Main;
+      Serial.println("[settings] PIN accepted");
+    }
+    else if (outcome == deviceui::PinOutcome::Wrong || outcome == deviceui::PinOutcome::Locked)
+    {
+      Serial.printf("[settings] wrong PIN (%d)%s\n", pinPad.wrong, pinPad.locked(millis()) ? " - locked for a minute" : "");
+    }
+    drawSettings();
+    break;
+  }
   case deviceui::Action::NextChoice:
     displayChoose(item.index);
     drawSettings();
@@ -1500,6 +1539,13 @@ static void settingsAct(const deviceui::Item &item)
     break;
   }
   case deviceui::Action::Back:
+    if (settingsPage == deviceui::Page::Pin)
+    {
+      // No PIN, no settings: back to the project.
+      settingsClose("PIN not given");
+      renderAndPresent("settings closed");
+      break;
+    }
     settingsPage = settingsPage == deviceui::Page::WifiPassword ? deviceui::Page::Wifi
                    : settingsPage == deviceui::Page::MqttField  ? deviceui::Page::Mqtt
                                                                 : deviceui::Page::Main;
@@ -1622,6 +1668,7 @@ static void setupNetworking()
     WiFi.mode(WIFI_STA);
     settingsOpen = true;
     settingsAuto = true;
+    settingsPage = settingsFirstPage();
     drawSettings();
   }
   else
@@ -1660,7 +1707,11 @@ static void setupNetworking()
     // The settings while it keeps trying (decision 5); the project comes
     // back when the WiFi does.
     Serial.println(BOARD_LOG "no WiFi yet - carrying on, the supervisor keeps trying");
-    if (!settingsOpen) settingsAuto = true;
+    if (!settingsOpen)
+    {
+      settingsAuto = true;
+      settingsPage = settingsFirstPage();
+    }
     settingsOpen = true;
     drawSettings();
   }

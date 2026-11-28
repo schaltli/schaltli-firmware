@@ -164,6 +164,13 @@ bool ProjectLoader::parseJSONDocument(JsonDocument& doc) {
   instrumentface::clear();
   // Set again by parseButtonAction() for every action that opens them.
   project_.opensDeviceSettings = false;
+  // 4 to 6 digits or none: anything else is not a PIN anyone could type.
+  {
+    const String pin = doc["settingsPin"] | "";
+    bool digits = pin.length() >= 4 && pin.length() <= 6;
+    for (size_t i = 0; digits && i < pin.length(); i++) digits = isdigit((unsigned char)pin[i]);
+    project_.settingsPin = digits ? pin : String();
+  }
   // Parse basic project info
   project_.name = doc["name"] | "Unnamed Project";
   project_.screenWidth = doc["screenWidth"] | 300;

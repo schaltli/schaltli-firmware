@@ -822,6 +822,11 @@ struct ProjectConfig {
   // project's own owner put the way in where it belongs. The designer's
   // projectOpensDeviceSettings (lib/device-settings.ts) is the same rule.
   bool opensDeviceSettings = false;
+  // The project's «Settings PIN» (designer docs/device-contract.md 2.16): 4
+  // to 6 digits, empty for none. Asked before the device settings open; kept
+  // with the project, so a deploy without one removes it and a device with
+  // no project has none.
+  String settingsPin;
   // Combined topics (contract 2.6), in evaluation order - each after every
   // one it reads. The device's own: computed, never published.
   std::vector<combined::CombinedTopic> combinedTopics;
