@@ -162,6 +162,8 @@ bool ProjectLoader::parseJSON(const String& jsonContent) {
 bool ProjectLoader::parseJSONDocument(JsonDocument& doc) {
   // A new project may not need the old project's styled faces (§2.15).
   instrumentface::clear();
+  // Set again by parseButtonAction() for every action that opens them.
+  project_.opensDeviceSettings = false;
   // Parse basic project info
   project_.name = doc["name"] | "Unnamed Project";
   project_.screenWidth = doc["screenWidth"] | 300;
@@ -1281,6 +1283,7 @@ ButtonAction ProjectLoader::parseButtonAction(JsonObject actionJson) {
   action.range = actionJson["range"] | "";
   action.onlyWhen = actionJson["onlyWhen"] | "";
   action.clears = actionJson["clears"] | "";
+  if (action.type == "open-device-settings" || action.type == "goto-setup-mode") project_.opensDeviceSettings = true;
   return action;
 }
 

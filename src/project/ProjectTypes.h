@@ -815,6 +815,13 @@ struct ProjectConfig {
   // hidden, which is what it is for such a project (ScreenGraphProject.h).
   std::vector<String> mainRow;
   std::vector<HardwareButtonDef> hardwareButtons;
+  // Whether some button, key or energy node of the project opens the device
+  // settings («open-device-settings», or the old «goto-setup-mode»; designer
+  // docs/2026-11-18-device-settings.md decisions 6 and 7). Where none does, the
+  // setup hold opens them; where one does, the hold does nothing - the
+  // project's own owner put the way in where it belongs. The designer's
+  // projectOpensDeviceSettings (lib/device-settings.ts) is the same rule.
+  bool opensDeviceSettings = false;
   // Combined topics (contract 2.6), in evaluation order - each after every
   // one it reads. The device's own: computed, never published.
   std::vector<combined::CombinedTopic> combinedTopics;

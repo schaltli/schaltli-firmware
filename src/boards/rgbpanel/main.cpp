@@ -950,7 +950,7 @@ static void subscribeToProjectTopics()
   Serial.printf(BOARD_LOG "subscribed to %d project topic(s)\n", (int)topics.size());
 }
 
-static void enterSetupMode()
+[[maybe_unused]] static void enterSetupMode()
 {
   if (setupModeActive || !wifiSetupServer) return;
   Serial.println(BOARD_LOG "entering setup mode - starting AP");
@@ -2943,9 +2943,12 @@ static void dispatchButtonAction(const ButtonAction &action)
                     action.deviceActionId.c_str());
     }
   }
-  else if (action.type == "goto-setup-mode")
+  else if (action.type == "open-device-settings" || action.type == "goto-setup-mode")
   {
-    enterSetupMode();
+    // The device settings (designer docs/2026-11-18-device-settings.md
+    // decision 6); the old id from a project made before them opens them
+    // too, not the access point.
+    settingsOpenByHand();
   }
   else if (action.type == "open-popup")
   {
@@ -4426,7 +4429,11 @@ void loop()
       }
     }
 
-    if (abs(dx) <= SETUP_HOLD_MAX_DRIFT && abs(dy) <= SETUP_HOLD_MAX_DRIFT)
+    // The hold only in a project with no way of its own into the settings
+    // (designer docs/2026-11-18-device-settings.md decision 7): where it has
+    // one, holding a slider or a dial long is just that - no countdown.
+    const bool holdOpensSettings = !projectLoader.getProject().opensDeviceSettings;
+    if (holdOpensSettings && abs(dx) <= SETUP_HOLD_MAX_DRIFT && abs(dy) <= SETUP_HOLD_MAX_DRIFT)
     {
       const unsigned long held = millis() - holdStartMs;
       if (held >= SETUP_HOLD_MS)
@@ -4637,7 +4644,7 @@ void loop()
       chartFeedPopup = popup;
       chartFeed.update(project, currentScreen, popup, mqttClient);
     }
-    if (chartFeed.takeRedraw() && currentScreen < (int)project.screens.size() &&
+    if (chartFeed.takeRedraw() && !settingsOpen && currentScreen < (int)project.screens.size() &&
         (ChartFeed::hasChart(project.screens[currentScreen].objects) || popup >= 0))
       renderAndPresent("chart");
   }
@@ -4687,8 +4694,8 @@ void loop()
     static const void *framedProject = nullptr;
     // A dark panel swings nothing: every needle stands on its value, so the
     // glass shows the right one the moment it wakes.
-    if (displayIsOff) instrumentMotion.reset();
-    if (renderer && canvas && projectLoader.isLoaded() && !displayIsOff)
+    if (displayIsOff || settingsOpen) instrumentMotion.reset();
+    if (renderer && canvas && projectLoader.isLoaded() && !displayIsOff && !settingsOpen)
     {
       const ProjectConfig &project = projectLoader.getProject();
       const int screen = activeScreen();
@@ -4758,8 +4765,9 @@ void loop()
     blankDisplay("inactivity");
   }
 
-  // While the keyboard or the picker is open the values wait: closing draws the screen.
-  if ((keyboardOpen || pickerOpen) && renderPending)
+  // While the keyboard, the picker or the device settings are open the
+  // values wait: closing draws the screen, with every value as it is then.
+  if ((keyboardOpen || pickerOpen || settingsOpen) && renderPending)
   {
     renderPending = false;
     pendingTopicCount = 0;
@@ -4787,7 +4795,8 @@ void loop()
   }
 
   // The energy diagram's motion, after the touch and the values (see there).
-  if (!keyboardOpen && !pickerOpen)
+  // None of it while the device settings own the glass, a project behind them.
+  if (!keyboardOpen && !pickerOpen && !settingsOpen)
   {
     const uint32_t te = micros();
     guards.tick(millis());
