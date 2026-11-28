@@ -115,6 +115,30 @@ void TestInterfaceSwitch::run(const String &line)
     Serial.printf("[hil] %s %d,%d for %lu ms\n", hold ? "hold" : "tap", xs_[0], ys_[0], ms);
     return;
   }
+  if (line.startsWith("hil-turn ") || line == "hil-press")
+  {
+    const bool press = line == "hil-press";
+    if (press ? !press_ : !turn_)
+    {
+      Serial.println(press ? "[hil] refused: this board has no key" : "[hil] refused: this board has no ring");
+      return;
+    }
+    if (press)
+    {
+      press_();
+      Serial.println("[hil] press");
+      return;
+    }
+    long v[1];
+    if (numbersOf(line.substring(9), v, 1) != 1 || v[0] == 0)
+    {
+      Serial.println("[hil] refused: hil-turn n, n detents (negative: left)");
+      return;
+    }
+    turn_((int)v[0]);
+    Serial.printf("[hil] turn %ld\n", v[0]);
+    return;
+  }
   if (line == "hil?")
   {
     Serial.printf("[hil] test interface %s\n", DeviceSettings::testInterfaceOn() ? "on" : "off");

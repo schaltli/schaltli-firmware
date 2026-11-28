@@ -110,6 +110,7 @@ struct Item {
   Tone detailTone = Tone::Muted;
   bool marked = false; // the current network; a live OK; a Text that is the line typed into
   int lines = 1;       // a Text broken over this many lines, each h / lines tall (round screens)
+  bool focused = false; // where the ring has moved to (K2): the key or a tap acts on it
 };
 
 // Where the content goes: a rectangular screen keeps a margin inside the
@@ -261,7 +262,16 @@ struct LongPress {
 // The item a tap at (px, py) acts on, or nullptr: only items with an action.
 const Item* itemAt(const std::vector<Item>& items, int px, int py);
 
-// The page as JSON, for a test to tap by labels:
+// The ring's focus (K2): an index into the page's items, -1 for none.
+// `detents` steps over the items with an action, wrapping round; from none,
+// right lands on the first and left on the last. A focus no longer on an
+// item with an action (the page drawn anew) moves to the next one that is.
+int moveFocus(const std::vector<Item>& items, int focus, int detents);
+// Marks the item at `focus` focused, every other one not.
+void applyFocus(std::vector<Item>& items, int focus);
+
+// The page as JSON, for a test to tap by labels (and "focused":true on the
+// item the ring is on):
 // {"page":"main","items":[{"kind","action","index","label","detail","tone","detailTone","marked","x","y","w","h"}]}
 std::string describe(Page page, const std::vector<Item>& items);
 const char* pageName(Page page);

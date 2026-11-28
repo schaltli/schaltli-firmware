@@ -422,9 +422,71 @@ static std::string keyName(const keyboard::Key& key) {
   }
 }
 
+// The keys of the settings' keyboard. On a round screen each row is as wide
+// as the circle at its height less a margin, not the square inside it: the
+// LiliGo's smallest face (13 px) cut «Shift», «123» and «Cancel» on keys laid
+// into the square, «Shift» reading «Shi…» (K2, 2026-11-28). The rows keep
+// their height and their place; the project's keyboard keeps frameFor's.
 static std::vector<keyboard::KeyRect> keyRects(const keyboard::State& state, int width, int height, bool round) {
   const keyboard::Frame f = keyboard::frameFor(width, height, round);
-  return keyboard::layoutKeys(state, f.keysX, f.keysY, f.keysW, f.keysH, f.gap);
+  if (!round) return keyboard::layoutKeys(state, f.keysX, f.keysY, f.keysW, f.keysH, f.gap);
+  std::vector<keyboard::KeyRect> rects = keyboard::layoutKeys(state, 0, f.keysY, width, f.keysH, f.gap);
+  const int margin = std::max(4, width / 36);
+  size_t i = 0;
+  while (i < rects.size()) {
+    size_t j = i;
+    int left = rects[i].x, right = rects[i].x + rects[i].w;
+    while (j < rects.size() && rects[j].y == rects[i].y) {
+      left = std::min(left, rects[j].x);
+      right = std::max(right, rects[j].x + rects[j].w);
+      j++;
+    }
+    const int avail = 2 * (chordHalf(width, rects[i].y, rects[i].y + rects[i].h) - margin);
+    const double scale = std::min(1.0, avail / (double)std::max(1, right - left));
+    const double mid = (left + right) / 2.0;
+    for (size_t k = i; k < j; k++) {
+      const double x0 = width / 2.0 + (rects[k].x - mid) * scale;
+      const double x1 = width / 2.0 + (rects[k].x + rects[k].w - mid) * scale;
+      rects[k].x = (int)std::lround(x0);
+      rects[k].w = (int)std::lround(x1) - rects[k].x;
+    }
+    // Lower rows sit where the circle is narrow: a key whose name needs more
+    // (about 2.4 % of the width a letter, the LiliGo's 13 px face at 390)
+    // takes it, a pixel at a time, from the key of its row with the most to
+    // spare - «Space», or the letters beside «Shift» - and the row is packed
+    // again round the middle, its gaps kept.
+    std::vector<int> gaps, need;
+    for (size_t k = i; k + 1 < j; k++) gaps.push_back(rects[k + 1].x - rects[k].x - rects[k].w);
+    for (size_t k = i; k < j; k++) {
+      double chars = 0;  // a capital counts 1.4: «ABC» was cut at 1
+      for (unsigned char ch : keyName(*rects[k].key))
+        chars += (ch & 0xC0) == 0x80 ? 0 : (ch >= 'A' && ch <= 'Z') ? 1.4 : 1;
+      need.push_back((int)std::lround(width * 0.024 * chars) + 2 * std::max(2, rects[k].h / 12) + 2);
+    }
+    bool moved = false;
+    for (size_t k = i; k < j; k++) {
+      while (rects[k].w < need[k - i]) {
+        size_t giver = k;
+        for (size_t g = i; g < j; g++)
+          if (rects[g].w - need[g - i] > rects[giver].w - need[giver - i]) giver = g;
+        if (giver == k || rects[giver].w - need[giver - i] <= 0) break;
+        rects[k].w++;
+        rects[giver].w--;
+        moved = true;
+      }
+    }
+    if (moved) {
+      int total = 0;
+      for (size_t k = i; k < j; k++) total += rects[k].w + (k + 1 < j ? gaps[k - i] : 0);
+      int x = (width - total) / 2;
+      for (size_t k = i; k < j; k++) {
+        rects[k].x = x;
+        x += rects[k].w + (k + 1 < j ? gaps[k - i] : 0);
+      }
+    }
+    i = j;
+  }
+  return rects;
 }
 
 std::vector<Item> layoutKeyboard(const keyboard::State& state, const std::string& title, bool hidden, int width,
@@ -740,6 +802,35 @@ const Item* itemAt(const std::vector<Item>& items, int px, int py) {
   return nullptr;
 }
 
+int moveFocus(const std::vector<Item>& items, int focus, int detents) {
+  std::vector<int> can;
+  for (size_t i = 0; i < items.size(); i++)
+    if (items[i].action != Action::None) can.push_back((int)i);
+  if (can.empty()) return -1;
+  const int n = (int)can.size();
+  int at = -1;  // the focus's place among `can`
+  for (int k = 0; k < n; k++)
+    if (can[k] == focus) at = k;
+  if (at < 0 && focus >= 0) {
+    // Off an actionable item: between two that are, a step landing on either.
+    int next = n;  // the first actionable item after it
+    for (int k = n - 1; k >= 0; k--)
+      if (can[k] > focus) next = k;
+    if (detents == 0) detents = 1;
+    at = detents > 0 ? next - 1 : next;
+  }
+  if (at < 0) {
+    if (detents == 0) return -1;
+    at = detents > 0 ? -1 : 0;
+  }
+  at = ((at + detents) % n + n) % n;
+  return can[at];
+}
+
+void applyFocus(std::vector<Item>& items, int focus) {
+  for (size_t i = 0; i < items.size(); i++) items[i].focused = (int)i == focus;
+}
+
 const char* pageName(Page page) {
   switch (page) {
     case Page::Main: return "main";
@@ -765,7 +856,7 @@ std::string describe(Page page, const std::vector<Item>& items) {
            "\",\"index\":" + std::to_string(it.index) + ",\"label\":\"" + escapeJson(it.label) + "\",\"detail\":\"" +
            escapeJson(it.detail) + "\",\"tone\":\"" + toneName(it.tone) + "\",\"detailTone\":\"" +
            toneName(it.detailTone) + "\",\"marked\":" + (it.marked ? "true" : "false") + ",\"x\":" + std::to_string(it.x) + ",\"y\":" + std::to_string(it.y) +
-           ",\"w\":" + std::to_string(it.w) + ",\"h\":" + std::to_string(it.h) + "}";
+           ",\"w\":" + std::to_string(it.w) + ",\"h\":" + std::to_string(it.h) + (it.focused ? ",\"focused\":true}" : "}");
   }
   out += "]}";
   return out;

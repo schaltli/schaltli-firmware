@@ -14,6 +14,8 @@
 //   hil-touch x1 y1 ... up to five fingers, held until hil-release
 //   hil-release         every finger up
 //   hil-ui              what the device settings show, as JSON (setUi)
+//   hil-turn n          the ring turned n detents, right for n > 0 (setTurn)
+//   hil-press           the ring's key pressed (setPress)
 //
 // The touch lines need no password and no test interface switched on
 // (designer docs/2026-11-18-device-settings.md, tests): whoever is on USB
@@ -48,6 +50,11 @@ public:
   // when none is open. Answers with no network, as hil-diag does.
   void setUi(std::function<String()> ui) { ui_ = ui; }
 
+  // Where hil-turn and hil-press go, on a board with a ring or a key: as
+  // the hardware's detents and press would, wake and all.
+  void setTurn(std::function<void(int detents)> turn) { turn_ = turn; }
+  void setPress(std::function<void()> press) { press_ = press; }
+
 private:
   void run(const String &line);
   void serviceTouch();
@@ -57,6 +64,8 @@ private:
   std::function<String()> diag_;
   TouchFn touch_;
   std::function<String()> ui_;
+  std::function<void(int)> turn_;
+  std::function<void()> press_;
   int16_t xs_[MAX_FINGERS] = {0};
   int16_t ys_[MAX_FINGERS] = {0};
   uint8_t fingers_ = 0;        // 0: none down

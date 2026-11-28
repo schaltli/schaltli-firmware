@@ -178,6 +178,10 @@ static deviceui::PinPad pinPad;
 static bool pinPassed = false;
 static deviceui::Page settingsPage = deviceui::Page::Main;
 static std::vector<deviceui::Item> settingsItems;
+// The ring's focus (K2): an index into settingsItems, -1 while the ring has
+// not been turned on this page; a new page starts without one.
+static int settingsFocus = -1;
+static deviceui::Page settingsFocusPage = deviceui::Page::Main;
 static std::string settingsDrawn;  // describe() of what is on the glass
 static bool settingsDrawnDark = false;
 static unsigned long settingsCheckMs = 0;
@@ -223,6 +227,8 @@ static const unsigned long MQTT_TRY_MS = 10000;
 static WiFiSupervisor wifi;
 static void drawSettings();
 static void settingsLoop();
+static void settingsTurn(int32_t detents);
+static void settingsPress();
 static void settingsOpenByHand();
 static void settingsClose(const char *why);
 
@@ -2712,8 +2718,17 @@ static String buildDebugJson() {
 }
 #endif
 
+// Detents and presses sent over USB (hil-turn, hil-press): taken by
+// pollEncoder and pollKey as the hardware's are.
+static volatile int32_t usbDetents = 0;
+static volatile bool usbPress = false;
+
 static void pollEncoder() {
   int32_t detents = boardEncoderDetents();
+  if (usbDetents != 0) {
+    detents += usbDetents;
+    usbDetents = 0;
+  }
   if (detents == 0) return;
 
 #if INPUT_DEBUG
@@ -2729,9 +2744,13 @@ static void pollEncoder() {
   const bool wasOff = displayIsOff;
   wakeDisplay();
   if (wasOff) return;
-  // The ring does nothing while the keyboard, the picker or the device
-  // settings are open (the settings take it with K2).
-  if (keyboardOpen || pickerOpen || settingsOpen) return;
+  // The device settings take the ring (K2); it does nothing while the
+  // keyboard or the picker is open.
+  if (settingsOpen) {
+    settingsTurn(detents);
+    return;
+  }
+  if (keyboardOpen || pickerOpen) return;
 
   const char *buttonId = detents > 0 ? "button-1" : "button-0";
   latMark("knob", buttonId);
@@ -2761,13 +2780,21 @@ static void pollKey() {
     rawSinceMs = now;
     return;
   }
-  if (raw == pressed || now - rawSinceMs < 25) return;
-  pressed = raw;
-  if (!pressed) return;
+  const bool fromUsb = usbPress;
+  usbPress = false;
+  if (!fromUsb) {
+    if (raw == pressed || now - rawSinceMs < 25) return;
+    pressed = raw;
+    if (!pressed) return;
+  }
   const bool wasOff = displayIsOff;
   wakeDisplay();
   if (wasOff) return;
-  if (keyboardOpen || pickerOpen || settingsOpen) return;
+  if (settingsOpen) {
+    settingsPress();
+    return;
+  }
+  if (keyboardOpen || pickerOpen) return;
 #if INPUT_DEBUG
   dispatchedPresses++;
 #endif
@@ -3523,6 +3550,20 @@ static std::vector<deviceui::Item> settingsLayout() {
   }
 }
 
+// The page as laid out, the ring's focus on it: kept on the same page (on
+// the item that acts nearest where it was, should the page have changed
+// under it), dropped on a new one.
+static std::vector<deviceui::Item> settingsLayoutFocused() {
+  std::vector<deviceui::Item> items = settingsLayout();
+  if (settingsPage != settingsFocusPage) {
+    settingsFocusPage = settingsPage;
+    settingsFocus = -1;
+  }
+  if (settingsFocus >= 0) settingsFocus = deviceui::moveFocus(items, settingsFocus, 0);
+  deviceui::applyFocus(items, settingsFocus);
+  return items;
+}
+
 // The page into the canvas, and the canvas to the glass.
 static void drawSettings() {
   ClippedCanvas16 &c = canvasPresenter.canvas();
@@ -3531,7 +3572,7 @@ static void drawSettings() {
   // The energy diagram's dots stay off it (energyStep stands down while open).
   energyLiftDots();
   if (canvasPresenter.transitionActive()) canvasPresenter.endTransition();
-  settingsItems = settingsLayout();
+  settingsItems = settingsLayoutFocused();
   const uint32_t t0 = micros();
   if (settingsPage == deviceui::Page::TestPattern) {
     testpattern::drawBase(c, settingsFonts, settingsItems, S, S);
@@ -3936,6 +3977,29 @@ static void testPatternLoop(unsigned long now, bool finger) {
   patternDrawnMs = now;
 }
 
+// The ring on the settings (K2): each detent moves the focus to the next
+// item that acts, or the one before; the first shows it where it starts.
+static void settingsTurn(int32_t detents) {
+  if (settingsPage == deviceui::Page::TestPattern || settingsItems.empty()) return;
+  lastHumanInputMs = millis();
+  settingsFocus = deviceui::moveFocus(settingsItems, settingsFocus, (int)detents);
+  drawSettings();
+}
+
+// The key (the T-Encoder Pro's ring), or a tap beside every item: the
+// focused item acts as a tap on it would; with none shown yet, it shows.
+static void settingsPress() {
+  if (settingsPage == deviceui::Page::TestPattern) return;
+  lastHumanInputMs = millis();
+  if (settingsFocus < 0 || settingsFocus >= (int)settingsItems.size()) {
+    settingsTurn(1);
+    return;
+  }
+  const deviceui::Item item = settingsItems[settingsFocus];
+  Serial.printf("[settings] press on \"%s\"\n", item.label.c_str());
+  settingsAct(item);
+}
+
 // Every pass while the settings are open: the state looked at twice a second
 // and drawn again when what it says changed; a tap acts where it went down
 // and came up on the same item.
@@ -3951,7 +4015,7 @@ static void settingsLoop() {
   }
   if (now - settingsCheckMs >= 500) {
     settingsCheckMs = now;
-    if (deviceui::describe(settingsPage, settingsLayout()) != settingsDrawn || settingsDrawnDark != wantedThemeDark)
+    if (deviceui::describe(settingsPage, settingsLayoutFocused()) != settingsDrawn || settingsDrawnDark != wantedThemeDark)
       drawSettings();
   }
   if (finger && !settingsContact) {
@@ -3968,7 +4032,15 @@ static void settingsLoop() {
     if (!settingsSwallow) {
       const deviceui::Item *down = deviceui::itemAt(settingsItems, settingsDownX, settingsDownY);
       const deviceui::Item *up = deviceui::itemAt(settingsItems, settingsLastX, settingsLastY);
-      if (down != nullptr && down == up) settingsAct(*down);
+      if (down != nullptr && down == up) {
+        // On an item: it acts, and the ring goes on from there.
+        if (settingsFocus >= 0) settingsFocus = (int)(down - settingsItems.data());
+        settingsAct(*down);
+      } else if (down == nullptr && up == nullptr && settingsFocus >= 0) {
+        // Beside every item, with the ring's focus shown: the tap is the
+        // knob's press (it has no key), the focused item acts (K2).
+        settingsPress();
+      }
     }
     settingsSwallow = false;
   }
@@ -3978,6 +4050,10 @@ static void settingsLoop() {
 // before the network, since a first setup has none. One finger: the chip
 // reports one.
 static void setupUsbTouch() {
+  testInterfaceSwitch.setTurn([](int detents) { usbDetents += detents; });
+#if BOARD_KEY_PIN >= 0
+  testInterfaceSwitch.setPress([]() { usbPress = true; });
+#endif
   testInterfaceSwitch.setUi([]() -> String {
     return settingsOpen ? String(deviceui::describe(settingsPage, settingsItems).c_str()) : String();
   });

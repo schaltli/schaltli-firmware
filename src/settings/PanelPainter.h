@@ -199,6 +199,14 @@ inline void drawItem(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, 
   }
 }
 
+// Where the ring stands (K2): the item outlined in the accent colour, thick
+// enough to find on a key 20 px wide.
+inline void drawFocus(ClippedCanvas16& c, const Palette& p, const deviceui::Item& it) {
+  const int t = max(2, min(it.w, it.h) / 10);
+  const int r = max(4, it.h / 4);
+  for (int k = 0; k < t; k++) c.drawRoundRect(it.x + k, it.y + k, it.w - 2 * k, it.h - 2 * k, max(2, r - k), p.accent);
+}
+
 // A whole page: the background, the frame where it has one, every item.
 inline void drawPage(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, const std::vector<deviceui::Item>& items,
                      int w, int h, int band) {
@@ -206,6 +214,8 @@ inline void drawPage(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, 
   c.fillRect(0, 0, w, h, p.background);
   drawFrame(c, w, h, band);
   for (const auto& it : items) drawItem(c, fonts, p, it);
+  for (const auto& it : items)
+    if (it.focused) drawFocus(c, p, it);
 }
 
 }  // namespace panelpainter

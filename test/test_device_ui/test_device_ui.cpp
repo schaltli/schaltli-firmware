@@ -9,6 +9,7 @@
 
 #include <unity.h>
 
+#include <cstdio>
 #include <string>
 
 #include "settings/DeviceUi.h"
@@ -260,6 +261,17 @@ void test_keyboard_page() {
     st.bounds = textfield::bounds(8, 63);
     auto items = layoutKeyboard(st, "Password for Camper", false, sc.w, sc.h, sc.round);
     checkLayout(items, sc);
+    checkInsideCircle(items, sc);
+    if (sc.round) {
+      // Each row as wide as the circle there (K2): «Shift» and «Cancel» wide
+      // enough for their names in the LiliGo's smallest face (13 px).
+      const Item* letter = find(items, "q");
+      printf("round %d: q %d, Shift %d, Cancel %d, Space %d\n", sc.w, letter->w, find(items, "Shift")->w,
+             find(items, "Cancel")->w, find(items, "Space")->w);
+      TEST_ASSERT_TRUE(find(items, "Shift")->w >= sc.w * 24 * 5 / 1000 + 6);
+      TEST_ASSERT_TRUE(find(items, "Cancel")->w >= sc.w * 24 * 6 / 1000 + 6);
+      TEST_ASSERT_TRUE(letter->w >= sc.w * 7 / 100);
+    }
     TEST_ASSERT_NOT_NULL(find(items, "Password for Camper"));
     TEST_ASSERT_FALSE(find(items, "OK")->marked);  // under eight characters
     typeByLabels(st, sc, "Van2026!x");
@@ -481,6 +493,57 @@ void test_describe() {
   TEST_ASSERT_TRUE(json.find("\"label\":\"WiFi\",\"detail\":\"Not set up\",\"tone\":\"normal\",\"detailTone\":\"alarm\"") != std::string::npos);
 }
 
+// The ring's focus (K2): over the items that act, round and round, from none
+// right to the first and left to the last; marked and described.
+void test_focus() {
+  std::vector<Item> items(5);
+  items[0].kind = ItemKind::Title;
+  items[1].kind = ItemKind::Button;
+  items[1].action = Action::Back;
+  items[2].kind = ItemKind::Text;
+  items[3].kind = ItemKind::Field;
+  items[3].action = Action::EditField;
+  items[4].kind = ItemKind::Button;
+  items[4].action = Action::Save;
+  TEST_ASSERT_EQUAL(-1, moveFocus(items, -1, 0));
+  TEST_ASSERT_EQUAL(1, moveFocus(items, -1, 1));
+  TEST_ASSERT_EQUAL(4, moveFocus(items, -1, -1));
+  TEST_ASSERT_EQUAL(3, moveFocus(items, 1, 1));
+  TEST_ASSERT_EQUAL(4, moveFocus(items, 1, 2));
+  TEST_ASSERT_EQUAL(1, moveFocus(items, 4, 1));
+  TEST_ASSERT_EQUAL(4, moveFocus(items, 1, -1));
+  TEST_ASSERT_EQUAL(1, moveFocus(items, 1, 3));
+  TEST_ASSERT_EQUAL(1, moveFocus(items, 1, 0));
+  // Off an item that acts (the page drawn anew): the next one, or back to the one before.
+  TEST_ASSERT_EQUAL(3, moveFocus(items, 2, 0));
+  TEST_ASSERT_EQUAL(3, moveFocus(items, 2, 1));
+  TEST_ASSERT_EQUAL(1, moveFocus(items, 2, -1));
+  TEST_ASSERT_EQUAL(1, moveFocus(items, 9, 1));
+  TEST_ASSERT_EQUAL(4, moveFocus(items, 9, -1));
+  applyFocus(items, 3);
+  TEST_ASSERT_TRUE(items[3].focused);
+  TEST_ASSERT_FALSE(items[1].focused);
+  const std::string json = describe(Page::Mqtt, items);
+  const size_t at = json.find("\"focused\":true");
+  TEST_ASSERT_TRUE(at != std::string::npos);
+  TEST_ASSERT_TRUE(json.find("\"focused\":true", at + 1) == std::string::npos);
+  TEST_ASSERT_TRUE(json.rfind("\"label\":\"\"", at) != std::string::npos);
+  // A keyboard on the round screen: the ring goes round every key once.
+  keyboard::State keys;
+  const auto kb = layoutKeyboard(keys, "Host", false, 360, 360, true);
+  int keyCount = 0;
+  for (const auto& it : kb) keyCount += it.kind == ItemKind::Key;
+  TEST_ASSERT_TRUE(keyCount > 30);
+  const int first = moveFocus(kb, -1, 1);
+  int f = first, steps = 0;
+  do {
+    TEST_ASSERT_EQUAL((int)ItemKind::Key, (int)kb[f].kind);
+    f = moveFocus(kb, f, 1);
+    steps++;
+  } while (f != first && steps < 200);
+  TEST_ASSERT_EQUAL(keyCount, steps);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_wifi_lines);
@@ -502,5 +565,6 @@ int main(int, char**) {
   RUN_TEST(test_long_press);
   RUN_TEST(test_test_pattern_layout);
   RUN_TEST(test_describe);
+  RUN_TEST(test_focus);
   return UNITY_END();
 }
