@@ -70,11 +70,22 @@ enum class Align { Left, Center, Right };
 inline int drawText(ClippedCanvas16& c, DdfFontStore& fonts, const std::string& text, int x, int y, int w, int h,
                     float fraction, bool bold, uint16_t color, Align align) {
   if (text.empty() || w <= 0 || h <= 0) return 0;
-  const String id = fonts.faceFor((int)(h * fraction), bold);
+  String id = fonts.faceFor((int)(h * fraction), bold);
   const BdfFont* font = id.length() ? fonts.get(id) : nullptr;
   if (font == nullptr) return 0;
   const String s(text.c_str());
-  const int tw = font->textWidth(s);
+  int tw = font->textWidth(s);
+  // Too wide for its box: the next smaller face, until it fits - a device
+  // name and IP on the 4"'s 480 px were cut mid-address (2026-11-28). Cut on
+  // the right only where even the smallest face is too wide.
+  while (tw > w) {
+    const String smaller = fonts.faceFor(fonts.lineOf(id) - 1, bold);
+    const BdfFont* next = smaller.length() && smaller != id ? fonts.get(smaller) : nullptr;
+    if (next == nullptr) break;
+    id = smaller;
+    font = next;
+    tw = font->textWidth(s);
+  }
   const int line = fonts.lineOf(id);
   const int ascent = fonts.ascentOf(id);
   int bx = x;

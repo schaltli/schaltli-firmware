@@ -897,7 +897,8 @@
     "pinch",
     "clip",
     "guard",
-    "instrument-styles"
+    "instrument-styles",
+    "device-settings"
   ],
   "supportsSoftwareButtons": true
 }

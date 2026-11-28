@@ -77,7 +77,6 @@
 #include <esp_wifi.h>
 #include <LittleFS.h>
 #include "Gt911.h"
-#include "TestProjectJson.h"
 #include "PanelDisplayAdapter.h"
 #include "../../NvsConfigStorage.h"
 #include "../../WiFiSetupServer.h"
