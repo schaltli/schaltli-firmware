@@ -651,11 +651,13 @@ std::vector<Item> layoutDisplay(const DisplayForm& form, int width, int height, 
     out.push_back(item);
     y += row;
   };
-  choice(0, "Display off after", displayOffLabel(form.displayOffSeconds));
-  std::string screen = "None";
-  for (size_t i = 0; i < form.screenIds.size(); i++)
-    if (form.screenIds[i] == form.idleScreenId) screen = i < form.screenNames.size() ? form.screenNames[i] : form.screenIds[i];
-  choice(1, "Start screen", screen);
+  if (form.goesDark) {
+    choice(0, "Display off after", displayOffLabel(form.displayOffSeconds));
+    std::string screen = "None";
+    for (size_t i = 0; i < form.screenIds.size(); i++)
+      if (form.screenIds[i] == form.idleScreenId) screen = i < form.screenNames.size() ? form.screenNames[i] : form.screenIds[i];
+    choice(1, "Start screen", screen);
+  }
   choice(2, "Keyboard", keyboard::layoutName(form.layout));
   return out;
 }

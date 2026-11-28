@@ -197,6 +197,10 @@ struct DisplayForm {
   std::vector<std::string> screenNames;
   std::string idleScreenId;               // empty: none
   keyboard::Layout layout = keyboard::Layout::EnUS;
+  // A display that goes dark: «Display off after» and «Start screen» (where
+  // it goes back to when dark). The PaperS3's never does - e-paper keeps its
+  // picture with no power - so its page has «Keyboard» alone (P2).
+  bool goesDark = true;
 };
 
 // The choices «Display off after» steps through.

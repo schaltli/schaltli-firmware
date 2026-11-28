@@ -1492,13 +1492,13 @@ static void mqttPollTry()
   drawSettings();
 }
 
-// --- The Display page: saved at the tap.
+// --- The Display page: saved at the tap. Only the keyboard: this board
+// never goes dark, so «Display off after» and «Start screen» are not on it.
 
 static void displayOpen()
 {
   displayForm = deviceui::DisplayForm();
-  displayForm.displayOffSeconds = DeviceSettings::displayOffAfterSeconds();
-  displayForm.idleScreenId = DeviceSettings::idleScreenId().c_str();
+  displayForm.goesDark = false;  // e-paper keeps its picture: «Keyboard» alone
   keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), displayForm.layout);
   if (projectLoader.isLoaded())
     for (const auto &screen : projectLoader.getProject().screens)

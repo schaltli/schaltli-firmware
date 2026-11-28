@@ -376,6 +376,12 @@ void test_display_choices() {
     TEST_ASSERT_EQUAL_STRING("Licht", find(items, "Start screen")->detail.c_str());
     TEST_ASSERT_EQUAL_STRING("de-CH", find(items, "Keyboard")->detail.c_str());
   }
+  // A display that never goes dark (e-paper, P2): «Keyboard» alone, still choice 2.
+  f.goesDark = false;
+  const auto paper = layoutDisplay(f, 960, 540, false);
+  TEST_ASSERT_NULL(find(paper, "Display off after"));
+  TEST_ASSERT_NULL(find(paper, "Start screen"));
+  TEST_ASSERT_EQUAL(2, find(paper, "Keyboard")->index);
 }
 
 // --- The PIN pad
