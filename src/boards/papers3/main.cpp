@@ -223,7 +223,7 @@ static void heartbeat()
                 (unsigned)panel.partialsSinceFull(), (unsigned)EpdPanel::PARTIALS_BEFORE_CLEANUP);
 }
 
-static void enterSetupMode();
+[[maybe_unused]] static void enterSetupMode();
 
 // Which screens are hidden (designer device contract 2.7): out of paging,
 // never the start, still a goto target.
@@ -264,6 +264,11 @@ static void navigatorFollow(int target)
 // The device settings over the project (designer docs/2026-11-18-device-
 // settings.md; P1): while open, they own the glass.
 static bool settingsOpen = false;
+// Open by a person over a project when a deploy restarts the board: open
+// again after it, on «Close» the new project (P3, as the other boards).
+static const uint32_t SETTINGS_KEEP_MAGIC = 0x5E77135Eu;
+RTC_NOINIT_ATTR uint32_t settingsKeepMagic;
+static void settingsOpenByHand();
 
 static void renderAndPresent(const char *reason)
 {
@@ -434,6 +439,12 @@ static void dispatchButtonAction(const ButtonAction &action)
   else if (action.type == "close-popup")
   {
     closePopup("button");
+  }
+  else if (action.type == "open-device-settings" || action.type == "goto-setup-mode")
+  {
+    // The project's way into the device settings (decision 6); the old id
+    // opened the access point and opens them now too (P3).
+    settingsOpenByHand();
   }
 }
 
@@ -904,13 +915,16 @@ static void serviceTouch()
     if (contactMoved) return;
     const bool inCorner = contactStartX < panel.width() / 2 && contactStartY < panel.height() / 2;
     if (!inCorner) return;
+    // Only in a project with no button for them (decision 7): one that has
+    // one is the way in, and the hold stays a hold on whatever lies there.
+    if (projectLoader.isLoaded() && projectLoader.getProject().opensDeviceSettings) return;
 
     const uint32_t held = millis() - holdStartMs;
     if (held >= SETUP_HOLD_MS)
     {
       holdActive = false;
       holdCountdownShown = false;
-      enterSetupMode();
+      settingsOpenByHand();
       return;
     }
 
@@ -1140,7 +1154,8 @@ static bool setupPanelAndProject()
   return true;
 }
 
-static void enterSetupMode()
+// The access point, reached by nothing any more (P3; R1 takes it out).
+[[maybe_unused]] static void enterSetupMode()
 {
   if (setupModeActive || !wifiSetupServer) return;
   Serial.println("[papers3] entering setup mode - starting AP");
@@ -1317,20 +1332,39 @@ static deviceui::Page settingsFirstPage()
   return pin ? deviceui::Page::Pin : deviceui::Page::Main;
 }
 
-// By themselves: no project, or no WiFi at boot.
-static void settingsOpenAuto(const char *why)
+// Shown: their first page, painted clean. The finger that opened them (the
+// hold), if still down, does not tap it on its lift.
+static void settingsShow(bool byThemselves, const char *why)
 {
-  if (settingsOpen) return;
   settingsOpen = true;
-  settingsAuto = true;
+  settingsAuto = byThemselves;
   settingsPage = settingsFirstPage();
   settingsEverDrawn = false;
   if (keyboardOpen) closeKeyboard(false);
   if (pickerOpen) closePicker(false);
+  openPopup = -1;
+  guards.clear();
   holdActive = false;
   holdCountdownShown = false;
+  int16_t x = 0, y = 0;
+  settingsContact = readTouch(x, y);
+  settingsSwallow = settingsContact;
   Serial.printf("[settings] opened (%s)\n", why);
   drawSettings(true);
+}
+
+// By themselves: no project, or no WiFi at boot.
+static void settingsOpenAuto(const char *why)
+{
+  if (!settingsOpen) settingsShow(true, why);
+}
+
+// By a person: the hold, or the project's button (P3).
+static void settingsOpenByHand()
+{
+  if (settingsOpen) return;
+  if (projectLoader.isLoaded()) settingsKeepMagic = SETTINGS_KEEP_MAGIC;
+  settingsShow(false, "by hand");
 }
 
 // Back to the project, painted clean; with none, back to the main page only.
@@ -1350,6 +1384,7 @@ static void settingsClose(const char *why)
   }
   settingsOpen = false;
   settingsAuto = false;
+  settingsKeepMagic = 0;
   Serial.printf("[settings] closed (%s)\n", why);
   panel.forceFullNext();
   renderAndPresent("settings closed");
@@ -1524,6 +1559,8 @@ static void settingsAct(const deviceui::Item &item)
   switch (item.action)
   {
   case deviceui::Action::Restart:
+    // A restart is a fresh start: on the project, if there is one.
+    settingsKeepMagic = 0;
     delay(100);
     ESP.restart();
     break;
@@ -1647,6 +1684,7 @@ static void settingsAct(const deviceui::Item &item)
     break;
   case deviceui::Action::TestInterfaceOff:
     DeviceSettings::setTestInterface(false, "");
+    settingsKeepMagic = 0;
     delay(100);
     ESP.restart();
     break;
@@ -1964,6 +2002,11 @@ static void setupNetworking()
     if (displayAdapter) displayAdapter->showLines({"Firmware update", "do not switch off"});
   });
   firmwareUpdater.setFailedHandler([]() {
+    if (settingsOpen)
+    {
+      drawSettings(true);
+      return;
+    }
     panel.forceFullNext();
     renderAndPresent("firmware update failed");
   });
@@ -2020,11 +2063,22 @@ void setup()
   delay(200);
   Serial.printf("\n[papers3] %s %s, DDF %s\n", DEVICE_ID, FIRMWARE_VERSION, DDF_HASH);
 
+  // Kept open over a deploy: decided before the project would be drawn, so
+  // it is not painted first and then covered (two clean paints on e-paper).
+  const bool kept = settingsKeepMagic == SETTINGS_KEEP_MAGIC;
+  settingsOpen = kept;
   if (!setupPanelAndProject()) return;
   setupUsbTouch();
   setupNetworking();
-  if (!projectLoader.isLoaded()) settingsOpenAuto("no project");
-  else if (!wifi.up()) settingsOpenAuto("no WiFi");
+  if (kept && projectLoader.isLoaded()) settingsShow(false, "kept over a restart");
+  else if (!projectLoader.isLoaded()) settingsShow(true, "no project");
+  else if (!wifi.up()) settingsShow(true, "no WiFi");
+  else
+  {
+    settingsOpen = false;
+    settingsKeepMagic = 0;
+    if (kept) renderAndPresent("boot");
+  }
 }
 
 void loop()

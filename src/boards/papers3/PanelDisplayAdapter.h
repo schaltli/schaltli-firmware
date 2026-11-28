@@ -175,8 +175,8 @@ public:
     canvas_->fillRect((int16_t)(boxX + border), (int16_t)(boxY + border), (int16_t)(boxW - 2 * border),
                       (int16_t)(boxH - 2 * border), BACKGROUND);
 
-    const String first = "Setup in " + String(secondsLeft) + "s";
-    const String second = "loslassen zum Abbrechen";
+    const String first = "Settings in " + String(secondsLeft) + " s";
+    const String second = "Let go to cancel";
     selectFont(0); // fur42
     u8g2_.setCursor((int16_t)(boxX + (boxW - (int16_t)u8g2_.getUTF8Width(first.c_str())) / 2),
                     (int16_t)(boxY + 95));
