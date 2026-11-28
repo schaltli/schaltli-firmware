@@ -877,7 +877,8 @@
     "charts",
     "clip",
     "guard",
-    "instrument-styles"
+    "instrument-styles",
+    "device-settings"
   ],
   "supportsSoftwareButtons": true,
   "testInterface": {
