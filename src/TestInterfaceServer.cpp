@@ -16,7 +16,7 @@ bool TestInterfaceServer::begin(ClippedCanvas16& canvas, uint16_t port) {
   // Off from the factory (DeviceSettings.h): nothing listens until someone
   // switched it on at the device, with a password (contract §6, #70).
   if (!DeviceSettings::testInterfaceOn()) {
-    Serial.println("[TestInterface] off - switch it on in the setup portal or over USB (hil-on <password>)");
+    Serial.println("[TestInterface] off - switch it on over USB (hil-on <password>)");
     return false;
   }
   password_ = DeviceSettings::testInterfacePassword();
@@ -50,10 +50,10 @@ bool TestInterfaceServer::begin(ClippedCanvas16& canvas, uint16_t port) {
   // board.
   guarded("/api/fs", HTTP_GET, [this]() { this->handleFilesystemInfo(); });
   // Device settings, served in normal operation rather than only from the
-  // setup AP. Needing to put a device into setup mode to change how long
-  // its screen stays lit would mean taking it off the network to adjust a
-  // display preference - the same shape of problem as having to forget the
-  // WiFi to reach the config page.
+  // setup AP, as before the AP went (2026-11-28; the device's own settings
+  // screen has them too). Needing to put a device into setup mode to change
+  // how long its screen stays lit would have meant taking it off the network
+  // to adjust a display preference.
   guarded("/settings", HTTP_GET, [this]() { this->handleSettingsPage(); });
   guarded("/api/device-settings", HTTP_GET, [this]() { this->handleSettingsGet(); });
   guarded("/api/device-settings", HTTP_POST, [this]() { this->handleSettingsSave(); });
@@ -209,14 +209,12 @@ void TestInterfaceServer::handleMqttConfigure() {
 // hand, and "curl the device" is no answer for someone who wants their
 // screen to stay lit a little longer.
 void TestInterfaceServer::handleSettingsPage() {
-  // The Device tab of the setup portal's config page, in a standalone
-  // shell. Same markup, same script, same endpoint - only the page around
-  // it differs, because the two servers own port 80 at different times and
-  // a setting reachable from only one of them is a setting you have to put
-  // the device into the wrong mode to change. See DeviceSettingsHTML.h.
+  // What was the Device tab of the setup portal's config page, in a
+  // standalone shell; the portal went with the access point (2026-11-28).
+  // See DeviceSettingsHTML.h.
   //
   // The styling repeats the config page's class names rather than its own
-  // former dark theme, so the form looks the same wherever it is met.
+  // former dark theme, from the days the form was met in both places.
   String page = F("<!DOCTYPE html><html><head><meta charset=\"UTF-8\">"
                   "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                   "<title>Schaltli Device Settings</title><style>"
@@ -345,21 +343,21 @@ void TestInterfaceServer::handleGetTopicValues() {
   webServer_->send(200, "application/json", output);
 }
 
-// Clears the stored network and reboots, which lands the device in the AP
-// setup portal. Deliberately leaves the MQTT namespace and the installed
+// Clears the stored network and reboots, which lands the device in its
+// device settings (the AP setup portal until 2026-11-28). Deliberately leaves the MQTT namespace and the installed
 // project alone - this is "put me back in setup", not a factory wipe, and
 // re-entering broker settings after every WiFi change would be needless.
 //
 // The M5 Dial gets here with a long button press. This board has no button,
-// so without an endpoint there is no route back into setup short of a
-// reflash - and no way to exercise the portal in a test at all.
+// so without an endpoint there was no route back into setup short of a
+// reflash - and no way to exercise a first setup in a test at all.
 void TestInterfaceServer::handleForgetWiFi() {
   Preferences prefs;
   if (prefs.begin("wifi", false)) {
     prefs.clear();
     prefs.end();
   }
-  sendJSONResponse(true, "WiFi credentials cleared - rebooting into setup mode");
+  sendJSONResponse(true, "WiFi credentials cleared - rebooting into the device settings");
   // Let the response actually reach the caller before the reset.
   delay(500);
   ESP.restart();

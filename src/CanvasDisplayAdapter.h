@@ -2,9 +2,12 @@
 #include "interfaces/IDisplay.h"
 #include "CanvasPresenter.h"
 
-// IDisplay for setup-mode status text (AP instructions, connection status),
-// drawn with Adafruit_GFX's own built-in font into the shared canvas and
-// pushed through the compositor.
+// IDisplay for the device's own status text (the setup hold's countdown,
+// "Connecting to WiFi", a firmware update under way), drawn with
+// Adafruit_GFX's own built-in font into the shared canvas and pushed
+// through the compositor. It drew the access point's setup screen and its
+// QR code too, until the access point went (2026-11-28, designer
+// docs/2026-11-18-device-settings.md decision 1).
 //
 // Deliberately NOT going through ColorScreenRenderer/u8g2's pixel-perfect
 // BDF pipeline: that exists to match the designer's rendering of a real
@@ -21,20 +24,8 @@ public:
   explicit CanvasDisplayAdapter(CanvasPresenter& presenter) : presenter_(presenter) {}
 
   void showLines(std::initializer_list<String> lines) override;
-  void showQrScreen(const String& qrData, const String& caption,
-                    std::initializer_list<String> lines) override;
-
-  // Where the text below the QR code begins, from the last showQrScreen().
-  //
-  // Exposed because the setup screen's tap-to-cancel band has to match the
-  // layout, and hardcoding it in the caller is how they drift: the QR moved
-  // to the top of the screen, the band stayed at its old y, and tapping the
-  // line that says "tap to cancel" did nothing (2026-08-23). One value, one
-  // owner - the code that draws it.
-  int16_t qrScreenTextTop() const { return qrScreenTextTop_; }
   void clear() override;
 
 private:
-  int16_t qrScreenTextTop_ = 0;
   CanvasPresenter& presenter_;
 };

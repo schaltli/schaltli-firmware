@@ -79,7 +79,6 @@
 #include "Gt911.h"
 #include "PanelDisplayAdapter.h"
 #include "../../NvsConfigStorage.h"
-#include "../../WiFiSetupServer.h"
 #include "../../MqttClient.h"
 #include "../../DeployManager.h"
 #include "../../TestInterfaceServer.h"
@@ -418,7 +417,6 @@ static void showHoldCountdown(int secondsLeft)
 {
   if (displayAdapter) displayAdapter->showLines({"Settings in " + String(secondsLeft) + " s", "Let go to cancel"});
 }
-static WiFiSetupServer *wifiSetupServer = nullptr;
 static MqttClient mqttClient;
 static DeployManager deployManager;
 static FirmwareUpdater firmwareUpdater;
@@ -443,15 +441,17 @@ static bool topicsSubscribed = false;
 static ChartFeed chartFeed;
 static int chartFeedScreen = -1;
 static int chartFeedPopup = -1;
-static bool setupModeActive = false;
 
 // The reserved setup gesture, same numbers as the knob: hold a finger still
 // for five seconds, with a countdown from one second in so it is
-// discoverable rather than secret. It has to exist - once a board has
-// credentials it never starts its AP again, so without this there is no way
-// back into setup short of erasing NVS. Identical to the knob's on purpose:
-// entering setup is one of the cross-device building blocks that were agreed
-// to be the same everywhere rather than per board.
+// discoverable rather than secret. It has to exist - a board on its WiFi
+// opens its settings by itself only when that WiFi is gone, so without this
+// (or a project's «Open device settings») there is no way back into setup
+// short of erasing NVS. It opened the access point until 2026-11-28 and
+// opens the device settings now (designer docs/2026-11-18-device-settings.md).
+// Identical to the knob's on purpose: entering setup is one of the
+// cross-device building blocks that were agreed to be the same everywhere
+// rather than per board.
 static const unsigned long SETUP_HOLD_MS = 5000;
 // After three seconds at rest, as on the knob: a finger resting a moment on a
 // control is not asking for setup (2026-09-27).
@@ -681,7 +681,6 @@ static void setupUsbTouch()
 }
 
 static void setupNetworking();
-static void enterSetupMode();
 
 // Which screens are hidden (designer device contract 2.7): out of paging,
 // never the start, still a goto target.
@@ -964,19 +963,6 @@ static void subscribeToProjectTopics()
   if (!topics.empty()) mqttClient.subscribeToKeys(topics);
   topicsSubscribed = true;
   Serial.printf(BOARD_LOG "subscribed to %d project topic(s)\n", (int)topics.size());
-}
-
-[[maybe_unused]] static void enterSetupMode()
-{
-  if (setupModeActive || !wifiSetupServer) return;
-  Serial.println(BOARD_LOG "entering setup mode - starting AP");
-  setupModeActive = true;
-  // The test interface owns port 80 in normal operation and the setup server
-  // wants the same port, so it has to be stopped rather than left to fail a
-  // bind nothing checks. In setup mode the device serves no snapshots and
-  // accepts no deploys anyway.
-  testInterface.stop();
-  wifiSetupServer->startAP();
 }
 
 // A late WiFi, on demand, for hil/late-wifi.js (2026-09-14).
@@ -1653,7 +1639,6 @@ static void setupNetworking()
 
   displayAdapter = new PanelDisplayAdapter(*canvas, panel, PANEL_W, PANEL_H);
   configStorage.begin();
-  wifiSetupServer = new WiFiSetupServer(*displayAdapter, configStorage);
 
   WiFiCredentials creds;
   const bool haveCreds = configStorage.loadWiFiCredentials(creds) && !creds.ssid.isEmpty();
@@ -2221,23 +2206,12 @@ static void setupNetworking()
       renderAndPresent("after the measuring square");
       out += "\nproject restored\n";
     }
-    else if (setArg.startsWith("setupscreen=") && wifiSetupServer)
-    {
-      // Draws the real AP setup screen, the one WiFiSetupServer draws in
-      // setup mode, into the canvas without bringing the AP up - setup mode
-      // stops this server, so /snapshot.bmp could otherwise never show it.
-      // hil/waveshare4v3b/setup-screen.js reads the QR code back out of it.
-      // Held like the measuring square, so an arriving value cannot paint
-      // the project back over it before the snapshot is taken.
-      holdMeasuringPattern();
-      wifiSetupServer->showSetupScreenAP(setArg.substring(12).toInt(), false);
-      out += "\nsetup screen drawn, ?set=aspect=0 puts the project back\n";
-    }
     else if (setArg.startsWith("holdcountdown=") && displayAdapter)
     {
       // The setup hold's countdown as a held finger shows it, without the
       // finger - a snapshot taken during a hold would lift it. The PaperS3's
-      // has the same name; setup-screen.js reads this one for its edges.
+      // has the same name; hil/waveshare4v3b/hold-countdown.js reads this one
+      // for its edges.
       holdMeasuringPattern();
       showHoldCountdown(setArg.substring(14).toInt());
       out += "\nhold countdown drawn, ?set=aspect=0 puts the project back\n";
@@ -2257,7 +2231,7 @@ static void setupNetworking()
       out += "?set=pinches=1 for the pinch log (?set=pinches=clear to reset it, ?set=pinches=show|hide to see each on the panel), ";
       out += "?set=topicrender=off to judge a gesture with nothing else drawing, ";
       out += "?set=aspect=1 for a 400x400 measuring square, ?set=circle=1 for a closed 400px ring, ";
-      out += "?set=setupscreen=<seconds> for the AP setup screen, ?set=holdcountdown=<seconds> for the setup hold's countdown ";
+      out += "?set=holdcountdown=<seconds> for the setup hold's countdown ";
       out += "(?set=aspect=0 puts the project back)\n";
     }
     return out;
@@ -2298,7 +2272,7 @@ static void setupNetworking()
   firmwareUpdater.setClearTriggerHandler([]() { protocol.clearFirmwareTrigger(); });
   firmwareUpdater.setStartHandler([]() {
     wakeDisplay();
-    if (displayAdapter) displayAdapter->showLines({"Firmware-Update", "bitte nicht ausschalten"});
+    if (displayAdapter) displayAdapter->showLines({"Firmware update", "do not switch off"});
   });
   firmwareUpdater.setFailedHandler([]() { renderAndPresent("firmware update failed"); });
   mqttClient.subscribe(protocol.deviceTopic("firmware"));
@@ -3687,7 +3661,7 @@ static void finishPinch()
 
   if (pinchShow && displayAdapter)
   {
-    displayAdapter->showLines({r == PinchDetector::PinchIn ? "Pinch in" : r == PinchDetector::PinchOut ? "Pinch out" : "kein Pinch",
+    displayAdapter->showLines({r == PinchDetector::PinchIn ? "Pinch in" : r == PinchDetector::PinchOut ? "Pinch out" : "no pinch",
                                String(pinch.startDistance()) + " -> " + String(pinch.endDistance()) + " px"});
     pinchShownUntilMs = millis() + 1200;
   }
@@ -3773,7 +3747,7 @@ static bool chartPulseShown = false;
 
 static void chartPulseStep()
 {
-  if (!canvas || !renderer || !projectLoader.isLoaded() || displayIsOff || holdActive || swipe.active() || setupModeActive || openPopup >= 0) return;
+  if (!canvas || !renderer || !projectLoader.isLoaded() || displayIsOff || holdActive || swipe.active() || openPopup >= 0) return;
   const unsigned long now = millis();
   if (now - chartPulseLastMs < 50) return;
   chartPulseLastMs = now;
@@ -3802,7 +3776,7 @@ static int pullTabShownScreen = -1;
 
 static void pullTabStep()
 {
-  if (!canvas || !renderer || displayIsOff || holdActive || swipe.active() || setupModeActive || openPopup >= 0) return;
+  if (!canvas || !renderer || displayIsOff || holdActive || swipe.active() || openPopup >= 0) return;
   const int nudge = testInterface.isRunning() ? 0 : screengraph::nudgeAt((long)millis());
   if (currentScreen != pullTabShownScreen)
   {
@@ -3829,7 +3803,7 @@ static bool cameraMissingShown = false;
 
 static const ScreenObject *cameraObjectShown()
 {
-  if (!canvas || !renderer || !projectLoader.isLoaded() || displayIsOff || setupModeActive) return nullptr;
+  if (!canvas || !renderer || !projectLoader.isLoaded() || displayIsOff) return nullptr;
   const ProjectConfig &project = projectLoader.getProject();
   const int index = activeScreen();
   if (index < 0 || index >= (int)project.screens.size()) return nullptr;
@@ -3904,7 +3878,7 @@ static void cameraResetStats()
 
 static void energyStep()
 {
-  if (!canvas || !renderer || displayIsOff || holdActive || swipe.active() || setupModeActive) return;
+  if (!canvas || !renderer || displayIsOff || holdActive || swipe.active()) return;
   const unsigned long now = millis();
   if (now - energyLastStepMs < ENERGY_STEP_MS) return;
   const double dt = (energyLastMotionMs ? now - energyLastMotionMs : ENERGY_STEP_MS) / 1000.0;
@@ -4041,82 +4015,15 @@ void loop()
   // over USB is lifted from here, and most branches return while a finger
   // is down (TestInterfaceSwitch.h).
   testInterfaceSwitch.service();
-  if (!setupModeActive && wifi.tick() && settingsOpen && settingsAuto && projectLoader.isLoaded())
+  if (wifi.tick() && settingsOpen && settingsAuto && projectLoader.isLoaded())
   {
     // Opened by the device for a missing WiFi: closed again now it is back.
     settingsClose("wifi up");
     renderAndPresent("wifi up");
   }
 
-  // Setup mode owns the device completely: it draws its own screen, it is
-  // the only thing on port 80, and nothing else may run. Both faults in the
-  // first version came from not doing that - the normal loop kept rendering
-  // underneath and painted the project back over the setup screen, and
-  // tick(), which draws that screen and reports the idle timeout, was never
-  // called at all.
-  if (setupModeActive)
-  {
-    wifiSetupServer->handleClient();
-
-    // "tap to cancel", which the screen has said since this board first drew
-    // it and which did nothing until 2026-09-15: this branch never read the
-    // touch panel. A tap anywhere counts, the PaperS3's rule, but only one
-    // that begins after setup mode did - the finger that just held the glass
-    // for five seconds is still on it, and its lift is not a tap.
-    //
-    // Initialised on the first pass through here, which is the moment setup
-    // mode began: from the hold, fingerDown is still true; from a boot with
-    // no credentials, nothing has touched the glass.
-    //
-    // A tap survives this loop being held elsewhere. The setup page's network
-    // scan holds it for about 3s, and a tap inside that window still arrived
-    // as a touch and then a lift (measured over serial, 2026-09-15): the
-    // GT911 keeps its first unread report until it is cleared, not its last.
-    static bool setupLiftSeen = !fingerDown;
-    static bool setupTapDown = false;
-    static unsigned long setupLastReportMs = millis();
-    bool tapToCancel = false;
-    {
-      int16_t tx = 0, ty = 0;
-      const Gt911::Status status = readTouch(tx, ty);
-      if (status == Gt911::Touched)
-      {
-        setupLastReportMs = millis();
-        if (setupLiftSeen) setupTapDown = true;
-      }
-      else if (status == Gt911::Lifted)
-      {
-        tapToCancel = setupTapDown;
-        setupLiftSeen = true;
-      }
-      else if (millis() - setupLastReportMs >= TOUCH_LOST_MS)
-      {
-        // Quiet for longer than any gap between reports, and the lift was
-        // never reported - the same fallback the normal loop uses. The
-        // entry finger is given a whole quiet second before it counts as
-        // gone, because ending that contact too early would turn its lift
-        // into a tap and cancel setup mode the moment it opened.
-        if (setupTapDown) tapToCancel = true;
-        else if (millis() - setupLastReportMs >= 1000) setupLiftSeen = true;
-      }
-    }
-
-    // Leaving restarts rather than tearing the AP down and resuming in
-    // place, the same choice the knob makes: a restart has one well-tested
-    // path back into normal operation, unwinding AP mode by hand has none.
-    // It also means setupModeActive never has to be cleared.
-    if (wifiSetupServer->tick() || wifiSetupServer->exitRequested() || tapToCancel)
-    {
-      Serial.printf(BOARD_LOG "leaving setup mode%s - restarting\n", tapToCancel ? " (tap to cancel)" : "");
-      delay(200);
-      ESP.restart();
-    }
-    delay(5);
-    return;
-  }
-
-  // A transition owns the whole loop while it runs, the same way setup mode
-  // does above. The web client and the MQTT client can each block for
+  // A transition owns the whole loop while it runs, as setup mode did until
+  // the access point went (2026-11-28). The web client and the MQTT client can each block for
   // longer than a frame, and a value arriving through the second one used
   // to render the outgoing screen straight over the gesture. Nothing else
   // gets a turn until the finger is up.

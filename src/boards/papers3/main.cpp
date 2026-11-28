@@ -7,7 +7,7 @@
 // What is here: the panel, the project stack above it, the test interface
 // that lets a conformance run compare this device against the designer pixel
 // for pixel, and touch - taps on Switch and SoftwareButton, plus the
-// ten-second hold that opens setup mode.
+// ten-second hold that opens the device settings.
 //
 // Almost none of the code below is this board's. ProjectLoader,
 // ColorScreenRenderer, MqttClient, DeployManager and TestInterfaceServer
@@ -38,7 +38,6 @@
 #include "../../BootReport.h"
 #include "../../FirmwareImage.h"
 #include "../../FirmwareUpdater.h"
-#include "../../WiFiSetupServer.h"
 #include "../../project/ColorScreenRenderer.h"
 #include "../../project/GuardSet.h"
 #include "../../project/SwitchShape.h"
@@ -89,8 +88,6 @@ static const int POPUP_SHADOW_PX = 10;
 static const int POPUP_EDGE_PX = 4;
 
 static NvsConfigStorage configStorage;
-static WiFiSetupServer *wifiSetupServer = nullptr;
-static bool setupModeActive = false;
 
 static MqttClient mqttClient;
 static DeviceProtocol protocol(mqttClient);
@@ -200,7 +197,7 @@ static bool contactMoved = false;
 static const int SWIPE_MIN_DISTANCE = 60;
 static const int SWIPE_AXIS_RATIO = 2;
 // A hold stops being a hold once the finger travels. Without this a slow
-// drag that began in the top left would still open setup mode.
+// drag that began in the top left would still open the settings.
 static const int HOLD_MOVE_CANCEL = 20;
 
 // One status line every ten seconds, because on this board the boot log is
@@ -222,8 +219,6 @@ static void heartbeat()
                 projectLoader.isLoaded() ? "loaded" : "none", currentScreen,
                 (unsigned)panel.partialsSinceFull(), (unsigned)EpdPanel::PARTIALS_BEFORE_CLEANUP);
 }
-
-[[maybe_unused]] static void enterSetupMode();
 
 // Which screens are hidden (designer device contract 2.7): out of paging,
 // never the start, still a goto target.
@@ -809,7 +804,7 @@ static bool readTouch(int16_t &x, int16_t &y)
 
 // Press, hold and release, plus the setup gesture.
 //
-// Acting on release rather than on contact: a hold that becomes setup mode
+// Acting on release rather than on contact: a hold that opens the settings
 // must not also have fired whatever it was resting on.
 // Did this contact start on a level a finger can set? Asked at release, from
 // the point the finger went down, so a drag across such an object is not read
@@ -1152,19 +1147,6 @@ static bool setupPanelAndProject()
   renderer->preloadFonts();
   renderAndPresent("boot");
   return true;
-}
-
-// The access point, reached by nothing any more (P3; R1 takes it out).
-[[maybe_unused]] static void enterSetupMode()
-{
-  if (setupModeActive || !wifiSetupServer) return;
-  Serial.println("[papers3] entering setup mode - starting AP");
-  setupModeActive = true;
-  // The test interface owns port 80 in normal operation and the setup server
-  // wants the same port, so it has to be stopped rather than left to fail a
-  // bind nothing checks.
-  testInterface.stop();
-  wifiSetupServer->startAP();
 }
 
 // A late WiFi on demand, for hil/late-wifi.js - the same hook, for the same
@@ -1800,7 +1782,6 @@ static void setupNetworking()
   if (!canvas || !displayAdapter) return;
 
   configStorage.begin();
-  wifiSetupServer = new WiFiSetupServer(*displayAdapter, configStorage);
 
   WiFiCredentials creds;
   const bool haveCreds = configStorage.loadWiFiCredentials(creds) && !creds.ssid.isEmpty();
@@ -1945,12 +1926,6 @@ static void setupNetworking()
     // topic value would. It is how hil/papers3/refresh-rule.js piles up
     // partials without a project, a broker or a finger.
     if (setting == "repaint=1") renderAndPresent("test interface: repaint");
-    // ?set=setupscreen=<seconds left> draws the real AP setup screen into the
-    // canvas without bringing the AP up, so /snapshot.bmp can show it -
-    // setup mode itself stops this server. hil/papers3/setup-screen.js reads
-    // the QR code back out of it. POST /api/screen puts the project back.
-    if (setting.startsWith("setupscreen="))
-      wifiSetupServer->showSetupScreenAP(setting.substring(12).toInt(), false);
     // ?set=holdcountdown=<seconds left> draws the setup hold's countdown box
     // over the current screen, so hil/papers3/hold-countdown.js can check
     // where it lands. Needed because a snapshot takes longer than an
@@ -2088,43 +2063,8 @@ void loop()
   if (restartAtMs && millis() >= restartAtMs) ESP.restart();
   // The WiFi back: settings that opened by themselves for it close, once
   // there is a project to show.
-  if (!setupModeActive && wifi.tick() && settingsOpen && settingsAuto && projectLoader.isLoaded() && !wifiTrying)
+  if (wifi.tick() && settingsOpen && settingsAuto && projectLoader.isLoaded() && !wifiTrying)
     settingsClose("wifi up");
-
-  // Setup mode owns the device completely: it draws its own screen, it is
-  // the only thing on port 80, and nothing else may run - the same shape the
-  // 4.3B settled on after the normal loop kept painting the project back
-  // over the setup screen.
-  if (setupModeActive)
-  {
-    wifiSetupServer->handleClient();
-
-    // "tap to cancel", which the screen has promised since this board first
-    // drew it and which did nothing until 2026-09-14: this branch never read
-    // the touch panel at all. A tap anywhere counts, but only one that
-    // begins after setup mode did - the finger that just held the corner for
-    // ten seconds is still on the glass, and its lift is not a tap.
-    static bool setupLiftSeen = false;
-    static bool setupTapDown = false;
-    bool tapToCancel = false;
-    if (M5.Touch.getDetail().isPressed())
-    {
-      if (setupLiftSeen) setupTapDown = true;
-    }
-    else
-    {
-      tapToCancel = setupTapDown;
-      setupLiftSeen = true;
-    }
-
-    if (wifiSetupServer->tick() || wifiSetupServer->exitRequested() || tapToCancel)
-    {
-      Serial.printf("[papers3] leaving setup mode%s - restarting\n", tapToCancel ? " (tap to cancel)" : "");
-      delay(200);
-      ESP.restart();
-    }
-    return;
-  }
 
   if (settingsOpen) settingsLoop();
   else serviceTouch();

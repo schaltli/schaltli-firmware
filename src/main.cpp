@@ -5,17 +5,17 @@
 //
 // Boot flow: bring up the panel and LVGL, then try saved WiFi. On success
 // the device connects to MQTT, loads whatever project is installed, renders
-// it, and serves the test interface. With no usable credentials it raises
-// its own access point and serves the setup portal instead.
+// it, and serves the test interface. With no usable credentials, or no
+// project, it opens its device settings on its own screen (settings/
+// DeviceUi.h) and keeps trying in the background.
 //
-// Setup is a browser captive portal on the device's own AP, NOT an on-screen
-// keyboard. This board *did* have a working touch keyboard (built and
-// hardware-verified 2026-08-18, see the git history) and it was deliberately
-// removed on 2026-08-19: text entry is only ever needed at setup time, and a
-// browser form needs no LVGL, no touch and no encoder logic, so the same
-// flow works unchanged on every Schaltli device instead of each board
-// growing its own input UI. The cost is one more hop for the user; the gain
-// is one implementation instead of N.
+// Setup was a browser captive portal on the device's own AP from 2026-08-19
+// - this board's first touch keyboard (2026-08-18) removed for it, so that
+// one browser form served every Schaltli device - until 2026-11-28. Then the
+// access point went altogether (designer docs/2026-11-18-device-settings.md
+// decision 1): every board sets itself up on its own screen, with the same
+// fixed pages and the keyboard the projects' text fields already use, so it
+// works with no phone and no second network.
 //
 // LVGL stays, but only as a compositor: ColorScreenRenderer draws
 // pixel-perfect into its own RGB565 canvas exactly as on the M5 Dial, and
@@ -45,7 +45,6 @@
 #include "TestInterfaceSwitch.h"
 #include "FirmwareUpdater.h"
 #include "BootReport.h"
-#include "WiFiSetupServer.h"
 #include "MqttClient.h"
 #include "DeviceSettings.h"
 #include <ArduinoJson.h>
@@ -96,7 +95,6 @@ static bool drawBufInternal = false;
 static CanvasPresenter canvasPresenter(SCREEN_SIZE, SCREEN_SIZE);
 static CanvasDisplayAdapter displayAdapter(canvasPresenter);
 static NvsConfigStorage configStorage;
-static WiFiSetupServer wifiSetupServer(displayAdapter, configStorage);
 static TestInterfaceServer testInterface;
 static ProjectLoader projectLoader;
 static ColorScreenRenderer *screenRenderer = nullptr;
@@ -147,7 +145,6 @@ static bool topicsSubscribed = false;
 static ChartFeed chartFeed;
 static int chartFeedScreen = -1;
 static int chartFeedPopup = -1;
-static bool setupModeActive = false;
 // Deploy work is deferred out of the MQTT callback - see onMqttMessage().
 static bool pendingDeploy = false;
 static String pendingDeployPayload;
@@ -235,7 +232,6 @@ static void settingsClose(const char *why);
 static bool renderScreenIndex(int index);
 // Definiert bei der Latenz-Spur weiter unten; dispatchButtonAction steht davor.
 static void latMark(const char *tag, const char *info);
-[[maybe_unused]] static void enterSetupMode();
 static void adjustLevel(const ButtonAction &action, int32_t steps);
 static void dispatchDetents(const char *buttonId, int32_t count);
 static void dispatchInput(const char *buttonId);
@@ -810,24 +806,6 @@ static void dispatchButtonAction(const ButtonAction &action) {
   }
 }
 
-// One way in, whether it came from a project's bound action or from the
-// reserved hold gesture - so both behave identically and there is one
-// place to change what entering setup means. Unused since the device
-// settings took its place; it goes with the access point (R1).
-[[maybe_unused]] static void enterSetupMode() {
-  if (setupModeActive) return;
-  Serial.println("[setup] entering setup mode - starting AP");
-  setupModeActive = true;
-  // The test interface owns port 80 in normal operation and the setup
-  // server wants the same port. Nothing stopped the first one before, so
-  // the second bind landed on an occupied socket - harmless-looking until
-  // the day something actually enters setup mode, which the reserved hold
-  // gesture now makes easy. Stop it first, deliberately: in setup mode the
-  // device is not serving snapshots or accepting deploys anyway.
-  testInterface.stop();
-  wifiSetupServer.startAP();
-}
-
 // --- gesture and knob input -------------------------------------------
 
 #if INPUT_DEBUG
@@ -881,8 +859,10 @@ static const unsigned long RELEASE_DEBOUNCE_MS = 80;
 
 // ------------------------------------------------- reserved setup gesture
 //
-// One finger held for five seconds opens the setup AP, and no project can
-// take that away. See docs/device-contract.md (designer repo), "Getting
+// One finger held for five seconds opens the device settings (the setup AP
+// until 2026-11-28), and no project can take that away - unless it has a
+// button «Open device settings» of its own (designer
+// docs/2026-11-18-device-settings.md decision 7). See docs/device-contract.md (designer repo), "Getting
 // back into setup mode": a device that connects happily to a network you
 // cannot reach otherwise has no way back, because `goto-setup-mode` is
 // only there if whoever designed the project chose to bind it - and the
@@ -895,7 +875,7 @@ static const unsigned long RELEASE_DEBOUNCE_MS = 80;
 //
 // The countdown appears after a second so the gesture explains itself
 // rather than surprising anyone, and releasing cancels it. From the moment
-// it shows, the gesture belongs to setup mode: the release dispatches
+// it shows, the gesture belongs to the settings: the release dispatches
 // nothing, because someone who lets go wanted neither setup nor whatever
 // button their finger happened to be resting on.
 static const unsigned long SETUP_HOLD_MS = 5000;
@@ -1317,7 +1297,6 @@ static void blankDisplay() {
 }
 
 static void updateDisplayBlanking() {
-  if (setupModeActive) return;  // the setup screen must stay visible
   if (displayOffAfterMs == 0) return;
   if (displayIsOff) return;
   if (millis() - lastHumanInputMs >= displayOffAfterMs) blankDisplay();
@@ -2103,7 +2082,7 @@ static void pollTouchGesturesInner() {
     // Only where the project has no button «Open device settings» (decision
     // 7): there a long hold on a dial is just that, with no countdown.
     const bool holdOpensSettings = !projectLoader.isLoaded() || !projectLoader.getProject().opensDeviceSettings;
-    if (!setupModeActive && holdOpensSettings && abs(touchX - setupHoldAnchorX) <= SETUP_HOLD_MAX_DRIFT &&
+    if (holdOpensSettings && abs(touchX - setupHoldAnchorX) <= SETUP_HOLD_MAX_DRIFT &&
         abs(touchY - setupHoldAnchorY) <= SETUP_HOLD_MAX_DRIFT) {
       const unsigned long held = millis() - setupHoldAnchorMs;
       if (held >= SETUP_HOLD_MS) {
@@ -2209,7 +2188,7 @@ static void pollTouchGesturesInner() {
 
   if (setupHoldConsumed) {
     setupHoldConsumed = false;
-    if (setupHoldCountdownShown && !setupModeActive) {
+    if (setupHoldCountdownShown) {
       // Put the screen back the way it was; the countdown painted over it.
       setupHoldCountdownShown = false;
       renderScreenIndex(currentScreenIndex);
@@ -2563,11 +2542,10 @@ static String buildDebugJson() {
   out += ",\"lastFlickPxPerSecond\":" + String(lastFlickPxPerSecond);
   out += ",\"dragAxisAbandoned\":" + String(dragAxisAbandoned);
   // The reserved setup hold, visible so a spurious arming is diagnosable
-  // rather than only observable as "the device went into setup mode and I
+  // rather than only observable as "the device opened its settings and I
   // do not know why".
   out += ",\"setupHoldArmed\":" + String(setupHoldCountdownShown ? "true" : "false");
   out += ",\"setupHoldMs\":" + String(touchDown ? (millis() - touchStartMs) : 0);
-  out += ",\"setupModeActive\":" + String(setupModeActive ? "true" : "false");
   out += ",\"displayOffAfterSeconds\":" + String(displayOffAfterMs / 1000);
   out += ",\"displayIsOff\":" + String(displayIsOff ? "true" : "false");
   // Both the stored id and what it resolves to right now: a setting that
@@ -3325,7 +3303,7 @@ static void setupMqtt(const WiFiCredentials &creds) {
   // see does not stop anyone pulling the plug.
   firmwareUpdater.setStartHandler([]() {
     wakeDisplay();
-    displayAdapter.showLines({"Firmware-Update", "bitte nicht ausschalten"});
+    displayAdapter.showLines({"Firmware update", "do not switch off"});
   });
   firmwareUpdater.setFailedHandler([]() {
     if (settingsOpen) drawSettings();
@@ -3446,7 +3424,7 @@ static void updateSignalMode() {
   signalModeLastDrawMs = now;
 
   if (!WiFi.isConnected()) {
-    displayAdapter.showLines({"Signal", "kein WLAN", String("Grund ") + String((unsigned)wifiLastDisconnectReason)});
+    displayAdapter.showLines({"Signal", "no WiFi", String("Reason ") + String((unsigned)wifiLastDisconnectReason)});
     return;
   }
 
@@ -4359,13 +4337,6 @@ void setup() {
 #endif
   boardEncoderBegin();
 
-  // The setup portal's Device tab is the same form the running device
-  // serves at /settings, so it is filled and applied the same way. Wired
-  // before setupWiFi(), which is what can put the device straight into
-  // setup mode on a board that has never seen a network.
-  wifiSetupServer.setScreenListHandler(buildScreenListJson);
-  wifiSetupServer.setSettingsChangedHandler(applyDeviceSettings);
-
   setupUsbTouch();
   setupWiFi();
 }
@@ -4454,7 +4425,7 @@ static int pullTabShownScreen = -1;
 
 static void pullTabStep() {
   if (screenRenderer == nullptr || !projectLoader.isLoaded() || displayIsOff || touchIsDown || dragActive || dragAnimating ||
-      signalModeActive || setupModeActive || settingsOpen || pendingScreenRender || canvasPresenter.transitionActive() || openPopup >= 0)
+      signalModeActive || settingsOpen || pendingScreenRender || canvasPresenter.transitionActive() || openPopup >= 0)
     return;
   const int nudge = testInterface.isRunning() ? 0 : screengraph::nudgeAt((long)millis());
   if (currentScreenIndex != pullTabShownScreen) {
@@ -4481,7 +4452,7 @@ static bool chartPulseShown = false;
 
 static void chartPulseStep() {
   if (screenRenderer == nullptr || !projectLoader.isLoaded() || displayIsOff || touchIsDown || dragActive || dragAnimating ||
-      signalModeActive || setupModeActive || settingsOpen || pendingScreenRender || canvasPresenter.transitionActive() || openPopup >= 0)
+      signalModeActive || settingsOpen || pendingScreenRender || canvasPresenter.transitionActive() || openPopup >= 0)
     return;
   const unsigned long now = millis();
   if (now - chartPulseLastMs < 50) return;
@@ -4502,7 +4473,7 @@ static void chartPulseStep() {
 
 static void energyStep() {
   if (screenRenderer == nullptr || !projectLoader.isLoaded() || displayIsOff || touchIsDown || dragActive ||
-      dragAnimating || signalModeActive || setupModeActive || settingsOpen || pendingScreenRender || canvasPresenter.transitionActive())
+      dragAnimating || signalModeActive || settingsOpen || pendingScreenRender || canvasPresenter.transitionActive())
     return;
   const unsigned long now = millis();
   if (now - energyLastStepMs < ENERGY_STEP_MS) return;
@@ -4646,7 +4617,7 @@ static bool cameraMissingShown = false;
 
 static void cameraStep() {
   const ScreenObject *camera = nullptr;
-  if (screenRenderer != nullptr && projectLoader.isLoaded() && !displayIsOff && !setupModeActive && !settingsOpen && !signalModeActive) {
+  if (screenRenderer != nullptr && projectLoader.isLoaded() && !displayIsOff && !settingsOpen && !signalModeActive) {
     const ProjectConfig &project = projectLoader.getProject();
     const int index = activeScreen();
     if (index >= 0 && index < (int)project.screens.size())
@@ -4779,79 +4750,6 @@ void loop() {
 
   lv_tick_inc(5);
   PHASE("lvgl", pumpLvgl());
-
-  if (setupModeActive) {
-    wifiSetupServer.handleClient();
-
-    // Tap below the QR code to leave setup mode again.
-    //
-    // The band rather than a drawn button: the code fills the middle of a
-    // 46mm round screen and there is no room for one that would still be
-    // hittable. Everything under the code is the target, and the screen
-    // says so on its last line.
-    //
-    // Leaving restarts rather than tearing the AP down and resuming in
-    // place - the same choice the timeout makes, and for the same reason:
-    // a restart has one well-tested path back into normal operation, while
-    // unwinding AP mode by hand has none.
-    //
-    // An accidental cancel costs a reboot and lands where whoever touched
-    // it presumably wanted to be anyway, so this is deliberately a plain
-    // tap with no confirmation.
-    static bool setupTapDown = false;
-    static int16_t setupTapStartY = 0;
-    if (touchIsDown) {
-      if (!setupTapDown) {
-        setupTapDown = true;
-        setupTapStartY = touchY;
-      }
-    } else if (setupTapDown) {
-      setupTapDown = false;
-      // Everything below the QR code, asked of the code that drew it - a
-      // hardcoded y here is what broke this once already when the layout
-      // moved. The credential lines are inside the band too; they are not
-      // interactive, the screen says what a tap does, and cancelling costs
-      // a restart that lands where an accidental tapper wanted to be.
-      const int16_t bandTop = (int16_t)(displayAdapter.qrScreenTextTop() - 6);
-      const bool inCancelBand = bandTop > 0 && setupTapStartY > bandTop && touchY > bandTop - 20;
-      if (inCancelBand) {
-        Serial.println("[setup] cancelled on the device - restarting");
-        delay(100);
-        ESP.restart();
-      }
-    }
-
-    // The portal's own Cancel button, for someone already looking at the
-    // page who decided not to change anything.
-    if (wifiSetupServer.exitRequested()) {
-      Serial.println("[setup] cancelled from the portal - restarting");
-      delay(300);  // let the response reach the browser first
-      ESP.restart();
-    }
-
-    // Credentials just arrived from the portal - restart so they are applied
-    // through the normal setupWiFi() path rather than trying to switch modes
-    // in place. Without this the device stays in AP mode forever after a
-    // successful setup: the auto-reset countdown below is dead once any
-    // client has connected, and connecting is exactly what a user doing the
-    // setup did. Found by walking the portal through on real hardware
-    // (2026-08-19) - it saved the credentials, said so, and then sat there.
-    if (wifiSetupServer.hasWiFiCredentials() && !WiFi.isConnected()) {
-      Serial.println("[setup] credentials configured - restarting to apply");
-      delay(1000);
-      ESP.restart();
-    }
-
-    // Reports "nobody ever connected within 2 minutes"; restarting is this
-    // file's decision, not the server's.
-    if (wifiSetupServer.tick()) {
-      Serial.println("[setup] no client connected - restarting");
-      delay(100);
-      ESP.restart();
-    }
-    delay(5);
-    return;
-  }
 
   PHASE("http", testInterface.handleClient());
   // Vor dem MQTT-Abschnitt: ohne WLAN bricht mqttClient.loop() ohnehin sofort

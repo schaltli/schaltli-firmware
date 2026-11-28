@@ -21,7 +21,8 @@
 //   POST /api/screen   - force a full render of one screen index
 //   POST /api/mqtt     - store broker settings in NVS (applied on reboot)
 //   POST /api/forget-wifi - clear stored credentials and reboot into the
-//                        setup portal. The M5 Dial reaches setup mode with a
+//                        device settings (the setup portal until
+//                        2026-11-28). The M5 Dial reaches setup mode with a
 //                        long button press; this board has no button, so
 //                        without this there is no way back into it short of
 //                        a reflash - which also matters for testing the
@@ -143,9 +144,7 @@ public:
   void setSettingsChangedHandler(SettingsChangedHandler handler) { settingsChangedHandler_ = handler; }
 
   // The installed project's screens as a JSON array of {"id","name"}, for
-  // the device settings page's "return to" dropdown. Same handler, same
-  // shape and set from the same place as WiFiSetupServer's - the two serve
-  // the identical form and must be able to fill it identically.
+  // the device settings page's "return to" dropdown.
   using ScreenListHandler = std::function<String()>;
   void setScreenListHandler(ScreenListHandler handler) { screenListHandler_ = handler; }
   void setDebugHandler(DebugHandler handler) { debugHandler_ = handler; }

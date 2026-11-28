@@ -6,15 +6,13 @@
 
 #include "DeviceSettings.h"
 
-// The /api/device-settings request handling itself, shared by the two web
-// servers that expose it - WiFiSetupServer in setup mode, TestInterfaceServer
-// in normal operation. They are separate classes owning separate WebServer
-// instances, so the only thing they can share is a free function over one.
-//
-// Shared for the same reason the form markup is (DeviceSettingsHTML.h): two
-// copies of "which fields exist, what the bounds are, what an absent field
-// means" would drift, and the half that drifted would be the one reached in
-// whichever mode nobody was testing.
+// The /api/device-settings request handling itself, served by
+// TestInterfaceServer. A free function over a WebServer because until
+// 2026-11-28 a second server shared it - WiFiSetupServer, the access point's
+// setup page, gone with the access point (designer
+// docs/2026-11-18-device-settings.md decision 1). Two copies of "which
+// fields exist, what the bounds are, what an absent field means" would have
+// drifted; with one server left it simply stays where it is.
 namespace DeviceSettingsEndpoint {
 
 // GET: current values plus the screen list the "return to" dropdown needs.

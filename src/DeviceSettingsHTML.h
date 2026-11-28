@@ -1,23 +1,15 @@
 #pragma once
 
-// The device-settings form, shared verbatim by the two web servers that
-// serve it - WiFiSetupServer's tabbed config page (setup mode) and
-// TestInterfaceServer's /settings (normal operation).
+// The device-settings form, served by TestInterfaceServer's /settings.
 //
-// One fragment rather than one page each, because the two servers own port
-// 80 at different times and neither is reachable when the other is: the
-// config page only exists in setup mode, and setup mode stops the test
-// interface. A setting that lives in only one of them is therefore a
-// setting you can reach only by putting the device into the wrong state to
-// change it. Copying the form into both would work exactly until the two
-// copies drifted, which is the same trap the ported "M5 Dial" strings fell
-// into - so it is one string, substituted into both shells.
+// A fragment substituted into a page rather than a page of its own, because
+// until 2026-11-28 two web servers served it: this one and WiFiSetupServer's
+// tabbed config page behind the access point, which went with the access
+// point (designer docs/2026-11-18-device-settings.md decision 1). One string
+// kept the two shells from drifting apart.
 //
-// Markup only, no <style>: the class names (form-group, hint, btn,
-// message) are the config page's own, and /settings defines the same ones.
-// Both shells therefore render this identically, which is the point - a
-// person changing a timeout should not be able to tell which of the two
-// pages they are on.
+// Markup only, no <style>: the class names (form-group, hint, btn, message)
+// were the config page's own, and /settings defines the same ones.
 
 static const char DEVICE_SETTINGS_TAB_HTML[] PROGMEM = R"=====(
 <div id="device-message" class="message"></div>
@@ -81,8 +73,8 @@ o.value=s.id;
 o.textContent=s.name?s.name:s.id;
 sel.appendChild(o);
 if(s.id===d.idleScreenId){found=true}});
-// A saved id belonging to a project that is not loaded right now (setup mode
-// reached from a cold boot) must stay selected rather than being quietly
+// A saved id belonging to a project that is not loaded right now (none
+// installed yet, or another one) must stay selected rather than being quietly
 // reset to "none" by a dropdown that cannot see it.
 if(d.idleScreenId&&!found){
 var o=document.createElement('option');

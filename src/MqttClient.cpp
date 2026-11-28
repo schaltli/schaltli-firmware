@@ -284,7 +284,12 @@ void MqttClient::loop() {
         // Without this the loop pays the full socket timeout every five
         // seconds for as long as the broker is away, which on a vehicle is
         // most of the time the panel is switched on.
-        if (mqttClient_.connected())
+        // A try without WiFi never reached the broker, so it says nothing
+        // about it and widens nothing: until 2026-11-28 the minutes without
+        // WiFi grew the wait to 60 s, and a board given its WiFi through the
+        // settings showed MQTT red for up to a minute after (device-settings
+        // checkpoint 6, knob and LilyGo alike).
+        if (mqttClient_.connected() || !WiFi.isConnected())
         {
           reconnectBackoffMs_ = RECONNECT_INTERVAL_MS;
         }
