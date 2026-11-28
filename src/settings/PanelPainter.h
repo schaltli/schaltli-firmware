@@ -32,6 +32,10 @@ struct Palette {
 
 inline Palette light() { return {0xFFFF, 0x2104, 0x6B4D, 0x0580, 0xC800, 0xD69A, 0xE71C, 0x333F, 0xFFFF, 0xFE79}; }
 inline Palette dark() { return {0x0841, 0xE73C, 0x9CF3, 0x47E8, 0xFA8A, 0x3186, 0x2945, 0x5D1F, 0x0000, 0x4000}; }
+// E-paper (the PaperS3, P1): black on white in its 16 greys - a colour there
+// is only a lighter grey, so state lines are told apart by their words, a
+// marked key and a live «Save» by black.
+inline Palette paper() { return {0xFFFF, 0x0000, 0x632C, 0x0000, 0x0000, 0xA514, 0xDEFB, 0x0000, 0xFFFF, 0xBDF7}; }
 
 inline uint16_t toneColor(const Palette& p, deviceui::Tone tone) {
   switch (tone) {
