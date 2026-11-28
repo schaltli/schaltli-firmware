@@ -66,6 +66,10 @@
 #include "project/ScreenGraphProject.h"
 #include "GraphOverlays.h"
 #include "BoardHardware.h"
+#include "WiFiSupervisor.h"
+#include "settings/DeviceUi.h"
+#include "settings/PanelPainter.h"
+#include "settings/TestPattern.h"
 
 // Instrumentation for the physical input path, served at GET /api/debug.
 // Deliberately permanent, not bring-up scaffolding: a serial monitor is
@@ -148,10 +152,84 @@ static bool setupModeActive = false;
 static bool pendingDeploy = false;
 static String pendingDeployPayload;
 
+// The device settings (designer docs/2026-11-18-device-settings.md,
+// settings/DeviceUi.h), as on the rgbpanel boards and laid out for the round
+// screen (tasks/device-settings-todo.md K1): a state of their own beside
+// project and popup. While open they own the screen and the touch; MQTT,
+// WiFi and the test interface keep running. `settingsAuto`: opened by the
+// device itself (no project, no WiFi), so it closes itself once both are
+// there.
+static bool settingsOpen = false;
+static bool settingsAuto = false;
+// Opened by a person while a project runs: kept open over the restart a
+// deploy ends with, so the new project is what «Close» shows. RTC_NOINIT
+// survives ESP.restart() and nothing else.
+static const uint32_t SETTINGS_KEEP_MAGIC = 0x5E77135Eu;
+RTC_NOINIT_ATTR uint32_t settingsKeepMagic;
+// ?set=latewifi=<s>: the next boot holds WiFi.begin() back that long.
+static const uint32_t LATE_WIFI_MAGIC = 0x1A7E3F1F;
+RTC_NOINIT_ATTR uint32_t lateWifiMagic;
+RTC_NOINIT_ATTR uint32_t lateWifiSeconds;
+static uint32_t lateWifiBootSeconds = 0;  // what this boot was asked for
+static deviceui::DisplayForm displayForm;
+// The PIN: the pad, its wrong count and lock kept across openings, and
+// whether it was given since the settings opened.
+static deviceui::PinPad pinPad;
+static bool pinPassed = false;
+static deviceui::Page settingsPage = deviceui::Page::Main;
+static std::vector<deviceui::Item> settingsItems;
+static std::string settingsDrawn;  // describe() of what is on the glass
+static bool settingsDrawnDark = false;
+static unsigned long settingsCheckMs = 0;
+// A contact on the settings: where it went down, where it is, and when the
+// chip last reported it - a gap shorter than RELEASE_DEBOUNCE_MS is a scan
+// gap, not a lift, as in the gesture code.
+static bool settingsContact = false;
+static int16_t settingsDownX = 0, settingsDownY = 0;
+static int16_t settingsLastX = 0, settingsLastY = 0;
+static unsigned long settingsLastDownMs = 0;
+// A lift that must not act: after a touch that only woke the display, the
+// hold that opened them, and the long press that left the test pattern.
+static bool settingsSwallow = false;
+static unsigned long wifiBegunMs = 0;  // 0: no credentials, WiFi never begun
+static unsigned long mqttDownSinceMs = 0;
+static String brokerHost;
+static uint16_t brokerPort = 1883;
+// Its own font store: the renderer's belongs to the project, and there may be none.
+static DdfFontStore settingsFonts;
+// The test pattern without the finger, so a finger that moves costs a copy.
+static uint16_t *patternBase = nullptr;
+static uint8_t patternFingers = 0;
+static int16_t patternX = 0, patternY = 0;
+static unsigned long patternDrawnMs = 0;
+static deviceui::LongPress patternBack;
+// The WiFi page: saved only once the new network connected (decision 3).
+static deviceui::WifiPage wifiPage;
+static deviceui::Network wifiPick;
+static keyboard::State wifiKeys;
+static bool wifiTrying = false;
+static unsigned long wifiTryMs = 0;
+static String wifiTrySsid, wifiTryPass;
+static const unsigned long WIFI_TRY_MS = 20000;
+// The MQTT page.
+static deviceui::MqttForm mqttForm;
+static deviceui::MqttField mqttField = deviceui::MqttField::Host;
+static keyboard::State mqttKeys;
+static bool mqttTrying = false;
+static unsigned long mqttTryMs = 0;
+static const unsigned long MQTT_TRY_MS = 10000;
+// The station link after boot (WiFiSupervisor.h): the boot's wait is a wait,
+// never a verdict, and no access point when it fails (decision 1).
+static WiFiSupervisor wifi;
+static void drawSettings();
+static void settingsLoop();
+static void settingsOpenByHand();
+static void settingsClose(const char *why);
+
 static bool renderScreenIndex(int index);
 // Definiert bei der Latenz-Spur weiter unten; dispatchButtonAction steht davor.
 static void latMark(const char *tag, const char *info);
-static void enterSetupMode();
+[[maybe_unused]] static void enterSetupMode();
 static void adjustLevel(const ButtonAction &action, int32_t steps);
 static void dispatchDetents(const char *buttonId, int32_t count);
 static void dispatchInput(const char *buttonId);
@@ -441,6 +519,11 @@ static bool renderScreenIndex(int index) {
   if (!projectLoader.isLoaded() || screenRenderer == nullptr) return false;
   const ProjectConfig &project = projectLoader.getProject();
   if (index < 0 || index >= (int)project.screens.size()) return false;
+  // Behind the device settings: the screen «Close» shows, nothing drawn.
+  if (settingsOpen) {
+    currentScreenIndex = index;
+    return true;
+  }
 
   // Another screen closes an open popup, wherever the change came from.
   if (openPopup >= 0 && index != currentScreenIndex) openPopup = -1;
@@ -700,8 +783,10 @@ static void dispatchButtonAction(const ButtonAction &action) {
     // (designer device contract 2.10): swiping to the neighbours took its
     // place, and an older project's binding is skipped here like any other.
     Serial.printf("[action] unknown device action \"%s\" - skipping\n", action.deviceActionId.c_str());
-  } else if (action.type == "goto-setup-mode") {
-    enterSetupMode();
+  } else if (action.type == "open-device-settings" || action.type == "goto-setup-mode") {
+    // The device settings, not the access point - the old id too, so a
+    // project already on a device keeps its button (decision 6).
+    settingsOpenByHand();
   } else if (action.type == "adjust-level") {
     // A detent moves a slider or dial one step and writes the absolute value,
     // so the receiver never has to understand "increment" (designer
@@ -721,8 +806,9 @@ static void dispatchButtonAction(const ButtonAction &action) {
 
 // One way in, whether it came from a project's bound action or from the
 // reserved hold gesture - so both behave identically and there is one
-// place to change what entering setup means.
-static void enterSetupMode() {
+// place to change what entering setup means. Unused since the device
+// settings took its place; it goes with the access point (R1).
+[[maybe_unused]] static void enterSetupMode() {
   if (setupModeActive) return;
   Serial.println("[setup] entering setup mode - starting AP");
   setupModeActive = true;
@@ -837,14 +923,9 @@ static bool wokeOnThisContact = false;
 // is held down and has to be legible instantly, and it is the same surface
 // the setup screen itself uses, so there is no second look to maintain.
 static void showSetupHoldCountdown(int secondsLeft) {
-  displayAdapter.showLines({
-      "",
-      "SETUP MODE",
-      "",
-      "in " + String(secondsLeft) + "s",
-      "",
-      "release to cancel",
-  });
+  // English, as all the device settings (decision 12); the same words as the
+  // rgbpanel boards.
+  displayAdapter.showLines({"Settings in " + String(secondsLeft) + " s", "Let go to cancel"});
 }
 
 // ------------------------------------------------- follow-the-finger swipe
@@ -1187,15 +1268,9 @@ static String buildScreenListJson() {
 //
 // Der Preis sind grob 20-40mA Ruhestrom. Zum Vergleich: die Anzeige zieht mit
 // Hintergrundbeleuchtung rund 150mA, ohne rund 80mA.
-static void setWiFiPowerSave(bool sparen) {
-  static bool eingestellt = false;
-  static bool letzterWert = true;  // ESP32-Standard ist eingeschaltet
-  if (eingestellt && letzterWert == sparen) return;
-  WiFi.setSleep(sparen);
-  eingestellt = true;
-  letzterWert = sparen;
-  Serial.printf("[wifi] Stromsparen %s\n", sparen ? "an" : "aus");
-}
+//
+// Seit 2026-11-28 setzt es WiFiSupervisor (WiFiSupervisor.h) bei jedem
+// Verbindungsaufbau aus, wie auf den anderen Boards.
 
 static void wakeDisplay() {
   lastHumanInputMs = millis();
@@ -1205,7 +1280,8 @@ static void wakeDisplay() {
   // Repaint before the backlight would reveal a stale frame - the panel
   // keeps whatever it last received, and that is the screen from before it
   // went dark, which may be minutes old.
-  renderScreenIndex(currentScreenIndex);
+  if (settingsOpen) drawSettings();
+  else renderScreenIndex(currentScreenIndex);
   Serial.println("[display] woke");
 }
 
@@ -1216,6 +1292,12 @@ static void blankDisplay() {
   Serial.println("[display] off after inactivity");
   // Dark, every guarded control locks (E2).
   guards.clear();
+  // The settings close without saving (the spec's edge cases); with no
+  // project they stay, on their main page - there is nothing to go back to.
+  if (settingsOpen) {
+    settingsClose("display off");
+    if (settingsOpen) return;
+  }
 
   // Back to the idle screen, *after* the backlight is off: the panel would
   // otherwise be seen flipping pages on its way out, which reads as the
@@ -2012,12 +2094,15 @@ static void pollTouchGesturesInner() {
       setupHoldAnchorY = touchY;
       setupHoldAnchorMs = millis();
     }
-    if (!setupModeActive && abs(touchX - setupHoldAnchorX) <= SETUP_HOLD_MAX_DRIFT &&
+    // Only where the project has no button «Open device settings» (decision
+    // 7): there a long hold on a dial is just that, with no countdown.
+    const bool holdOpensSettings = !projectLoader.isLoaded() || !projectLoader.getProject().opensDeviceSettings;
+    if (!setupModeActive && holdOpensSettings && abs(touchX - setupHoldAnchorX) <= SETUP_HOLD_MAX_DRIFT &&
         abs(touchY - setupHoldAnchorY) <= SETUP_HOLD_MAX_DRIFT) {
       const unsigned long held = millis() - setupHoldAnchorMs;
       if (held >= SETUP_HOLD_MS) {
         setupHoldConsumed = true;
-        enterSetupMode();
+        settingsOpenByHand();
         return;
       }
       if (held >= SETUP_HOLD_FEEDBACK_MS) {
@@ -2339,17 +2424,12 @@ static uint32_t dispatchedPresses = 0;
 
 // WLAN-Zustand fuer die Aufsicht und fuer das Debug-JSON. Hier oben, weil
 // buildDebugJson() ihn ausgibt; die Logik dazu steht unter "wifi" weiter
-// unten (onWiFiEvent/superviseWiFi), samt der Begruendung, warum es sie gibt.
-static WiFiCredentials wifiCreds;
-static bool wifiHaveCreds = false;
+// unten (onWiFiEvent), samt der Begruendung, warum es die Aufsicht gibt; die
+// Aufsicht selbst ist seit 2026-11-28 WiFiSupervisor (WiFiSupervisor.h).
 static uint8_t wifiLastDisconnectReason = 0;
 static uint32_t wifiLastDisconnectAtMs = 0;
 static uint32_t wifiDisconnectCount = 0;
 static uint32_t wifiGotIpCount = 0;
-static uint32_t wifiOwnRetryCount = 0;
-static uint32_t wifiDownSinceMs = 0;
-static uint32_t wifiLastRetryMs = 0;
-static volatile bool wifiPowerSaveNeedsReassert = false;
 
 // Signalmodus - Zustand hier oben, Logik unter "signalmodus" weiter unten.
 // Hier, weil onMqttMessage() und buildDebugJson() ihn brauchen und beide
@@ -2518,8 +2598,11 @@ static String buildDebugJson() {
   // Wie oft die Aufsicht selbst eingegriffen hat. Groesser 0 heisst: der
   // Core hatte aufgegeben, und ohne diesen Code waere das Panel bis zum
   // naechsten Neustart weg gewesen.
-  out += ",\"wifiOwnRetries\":" + String(wifiOwnRetryCount);
-  out += ",\"wifiDownMs\":" + String(wifiDownSinceMs ? (millis() - wifiDownSinceMs) : 0);
+  out += ",\"wifiOwnRetries\":" + String(wifi.retries());
+  out += ",\"wifiDownMs\":" + String(wifi.downMs());
+  out += ",\"lateWifiBootSeconds\":" + String(lateWifiBootSeconds);
+  out += ",\"settingsOpen\":" + String(settingsOpen ? "true" : "false");
+  out += ",\"settingsPage\":\"" + String(deviceui::pageName(settingsPage)) + "\"";
   out += ",\"signalMode\":" + String(signalModeActive ? "true" : "false");
   out += ",\"worstLoopAtMs\":" + String(worstLoopAtMs);
   out += ",\"phases\":[";
@@ -2646,8 +2729,9 @@ static void pollEncoder() {
   const bool wasOff = displayIsOff;
   wakeDisplay();
   if (wasOff) return;
-  // The ring does nothing while the keyboard or the picker is open.
-  if (keyboardOpen || pickerOpen) return;
+  // The ring does nothing while the keyboard, the picker or the device
+  // settings are open (the settings take it with K2).
+  if (keyboardOpen || pickerOpen || settingsOpen) return;
 
   const char *buttonId = detents > 0 ? "button-1" : "button-0";
   latMark("knob", buttonId);
@@ -2683,7 +2767,7 @@ static void pollKey() {
   const bool wasOff = displayIsOff;
   wakeDisplay();
   if (wasOff) return;
-  if (keyboardOpen || pickerOpen) return;
+  if (keyboardOpen || pickerOpen || settingsOpen) return;
 #if INPUT_DEBUG
   dispatchedPresses++;
 #endif
@@ -3160,8 +3244,9 @@ static void applyTopicValue(const String &topic, const String &payload) {
   // backdrop, which is one of those slots.
   canvasPresenter.invalidateSlots();
 
-  // While the keyboard or the picker is open nothing is drawn: closing draws the screen.
-  if (keyboardOpen || pickerOpen) return;
+  // While the keyboard, the picker or the device settings are open nothing is
+  // drawn: closing draws the screen.
+  if (keyboardOpen || pickerOpen || settingsOpen) return;
 
   // Im Signalmodus gehoert die Anzeige dem Pegel. Der Wert wird oben
   // trotzdem uebernommen, damit nach dem Ausschalten sofort der richtige
@@ -3187,12 +3272,17 @@ static void applyTopicValue(const String &topic, const String &payload) {
   renderScreenIndex(currentScreenIndex);
 }
 
+// Wired up with or without a broker: one entered in the settings later
+// connects without a restart (designer docs/2026-11-18-device-settings.md
+// decision 3).
 static void setupMqtt(const WiFiCredentials &creds) {
   if (creds.mqttHost.isEmpty()) {
-    Serial.println("[mqtt] no broker configured - skipping");
-    return;
+    Serial.println("[mqtt] no broker configured - the device settings show it");
+  } else {
+    brokerHost = creds.mqttHost;
+    brokerPort = (uint16_t)creds.mqttPort;
+    mqttClient.configure(creds.mqttHost, (uint16_t)creds.mqttPort, creds.mqttUsername, creds.mqttPassword);
   }
-  mqttClient.configure(creds.mqttHost, (uint16_t)creds.mqttPort, creds.mqttUsername, creds.mqttPassword);
   deployManager.setPublishStatusHandler(publishDeployStatus);
   deployManager.setClearTriggerHandler(clearDeployTrigger);
   // Subscribed here rather than from the connected callback: connect()
@@ -3210,12 +3300,16 @@ static void setupMqtt(const WiFiCredentials &creds) {
     wakeDisplay();
     displayAdapter.showLines({"Firmware-Update", "bitte nicht ausschalten"});
   });
-  firmwareUpdater.setFailedHandler([]() { renderScreenIndex(currentScreenIndex); });
+  firmwareUpdater.setFailedHandler([]() {
+    if (settingsOpen) drawSettings();
+    else renderScreenIndex(currentScreenIndex);
+  });
   mqttClient.subscribe(deviceTopic("firmware"));
   // Retained, so the broker answers with the current theme on every connect.
   mqttClient.subscribe(themeTopic());
   mqttClient.setConnectedCallback([]() { publishHello(); });
   mqttClient.setCallback(onMqttMessage);
+  if (creds.mqttHost.isEmpty()) return;
   mqttClient.connect();
   Serial.printf("[mqtt] %s:%d as %s\n", creds.mqttHost.c_str(), creds.mqttPort, mqttClient.getClientId().c_str());
 }
@@ -3241,20 +3335,17 @@ static void setupMqtt(const WiFiCredentials &creds) {
 // Diese Aufsicht laesst dem Core seinen Vorlauf und greift erst danach ein.
 // Sie startet bewusst NICHT neu: ein Fahrzeug, das ausserhalb jeder
 // Funkreichweite steht, wuerde sonst im Zehnminutentakt booten.
-// Der Zustand dazu steht weiter oben, direkt vor buildDebugJson() - er muss
-// dort deklariert sein, weil das Debug-JSON ihn ausgibt.
 //
-// Dem Core zuerst - er kommt fuer die meisten Gruende von allein zurueck und
-// tut das schneller, als wir es koennten. Erst wenn er nach dieser Frist
-// nichts erreicht hat, ist er entweder an einem Grund gescheitert, den er
-// nicht wiederholt, oder er kommt ohnehin nicht weiter.
-static const uint32_t WIFI_GRACE_MS = 12000;
-static const uint32_t WIFI_RETRY_INTERVAL_MS = 15000;
+// Seit 2026-11-28 ist diese Aufsicht WiFiSupervisor (WiFiSupervisor.h), die
+// Kopie, die der 4.3B und der PaperS3 2026-09-14 von hier bekamen: dieselbe
+// Frist, dieselben Neuversuche, das Stromsparen nach jedem Aufbau wieder aus.
+// Dazu wartet der Start nicht mehr 30 s auf das WLAN und oeffnet keinen
+// Access Point mehr, wenn es nicht kommt: die Geraeteeinstellungen zeigen es,
+// waehrend die Aufsicht weiter versucht (designer
+// docs/2026-11-18-device-settings.md, Entscheidung 5).
 
 // Laeuft auf dem WiFi-Event-Task, nicht in loop(). Deshalb hier nur Zahlen
-// schreiben: kein Rendern, kein NVS, kein Serial-Gewitter, und
-// WiFi.setSleep() erst recht nicht - das erledigt superviseWiFi() im
-// Schleifen-Task ueber das Flag.
+// schreiben: kein Rendern, kein NVS, kein Serial-Gewitter.
 static void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
   switch (event) {
     case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
@@ -3264,13 +3355,9 @@ static void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
       break;
     case ARDUINO_EVENT_WIFI_STA_GOT_IP:
       wifiGotIpCount++;
-      // Nach einer Neuverbindung darf das Stromsparen nicht zurueckkommen.
-      // Gemessen am 2026-08-26: die erste Anfrage nach Leerlauf brauchte
-      // 8,3s, danach 0,8-1,1s - die Zahlen von VOR dem setSleep(false) vom
-      // 2026-08-24 (0,053-0,108s). Ob der Core es wirklich verliert, ist
-      // nicht bewiesen; es hier erneut zu setzen kostet nichts und macht die
-      // Frage gegenstandslos.
-      wifiPowerSaveNeedsReassert = true;
+      // Nach einer Neuverbindung darf das Stromsparen nicht zurueckkommen
+      // (gemessen 2026-08-26: 8,3 s fuer die erste Anfrage nach Leerlauf).
+      // WiFiSupervisor::tick() setzt es aus, im Schleifen-Task.
       break;
     default:
       break;
@@ -3364,192 +3451,730 @@ static void updateSignalMode() {
   });
 }
 
-static void superviseWiFi() {
-  if (setupModeActive) return;  // im AP-Modus gehoert das Funkmodul dem Portal
-  if (!wifiHaveCreds) return;
+// ---------------------------------------------------- the device settings
+//
+// Designer docs/2026-11-18-device-settings.md, tasks/device-settings-todo.md
+// K1: the same pages as on the rgbpanel boards (src/boards/rgbpanel/main.cpp),
+// from the same core (settings/DeviceUi.h), laid out in the square inside the
+// round glass and drawn into the canvas LVGL shows (CanvasPresenter).
 
-  const uint32_t now = millis();
+static const bool SETTINGS_ROUND = true;
 
-  if (WiFi.status() == WL_CONNECTED) {
-    wifiDownSinceMs = 0;
-    if (wifiPowerSaveNeedsReassert) {
-      wifiPowerSaveNeedsReassert = false;
-      setWiFiPowerSave(false);
+// What the settings show of the device right now.
+static deviceui::Status settingsStatus() {
+  deviceui::Status st;
+  st.deviceName = mqttClient.getClientId().c_str();
+  st.firmware = FIRMWARE_BUILD;
+  st.hasProject = projectLoader.isLoaded();
+  // Running, not stored: no NVS read twice a second (as on the rgbpanel boards).
+  st.testInterfaceOn = testInterface.isRunning();
+  if (wifiBegunMs == 0) {
+    st.wifi = deviceui::WifiState::NotSetUp;
+  } else if (wifi.up()) {
+    st.wifi = deviceui::WifiState::Up;
+    st.ssid = WiFi.SSID().c_str();
+    st.ip = WiFi.localIP().toString().c_str();
+    st.rssi = WiFi.RSSI();
+  } else {
+    st.ssid = wifi.ssid().c_str();
+    // Connecting for the first 15 s after it began; after that, or once it
+    // was up and went, it does not answer.
+    st.wifi = (wifi.ups() == 0 && millis() - wifiBegunMs < 15000) ? deviceui::WifiState::Connecting
+                                                                    : deviceui::WifiState::Lost;
+  }
+  if (brokerHost.isEmpty()) {
+    st.mqtt = deviceui::MqttState::NotSetUp;
+  } else {
+    st.mqttHost = brokerHost.c_str();
+    st.mqttPort = brokerPort;
+    if (mqttClient.isConnected()) {
+      st.mqtt = deviceui::MqttState::Up;
+      mqttDownSinceMs = 0;
+    } else {
+      if (mqttDownSinceMs == 0) mqttDownSinceMs = millis() | 1;
+      st.mqtt = (wifi.up() && millis() - mqttDownSinceMs < 8000) ? deviceui::MqttState::Connecting
+                                                                 : deviceui::MqttState::Unreachable;
     }
+  }
+  return st;
+}
+
+static std::vector<deviceui::Item> settingsLayout() {
+  const int S = SCREEN_SIZE;
+  switch (settingsPage) {
+    case deviceui::Page::TestPattern:
+      return deviceui::layoutTestPattern(S, S, SETTINGS_ROUND);
+    case deviceui::Page::Wifi:
+      return deviceui::layoutWifi(wifiPage, S, S, SETTINGS_ROUND);
+    case deviceui::Page::WifiPassword:
+      return deviceui::layoutKeyboard(wifiKeys, "Password for " + wifiPick.ssid, false, S, S, SETTINGS_ROUND);
+    case deviceui::Page::Mqtt:
+      return deviceui::layoutMqtt(mqttForm, S, S, SETTINGS_ROUND);
+    case deviceui::Page::Display:
+      return deviceui::layoutDisplay(displayForm, S, S, SETTINGS_ROUND);
+    case deviceui::Page::Pin:
+      return deviceui::layoutPin(pinPad, millis(), S, S, SETTINGS_ROUND);
+    case deviceui::Page::MqttField:
+      return deviceui::layoutKeyboard(mqttKeys, deviceui::fieldName(mqttField),
+                                      mqttField == deviceui::MqttField::Password, S, S, SETTINGS_ROUND);
+    default:
+      settingsPage = deviceui::Page::Main;
+      return deviceui::layoutMain(settingsStatus(), S, S, SETTINGS_ROUND);
+  }
+}
+
+// The page into the canvas, and the canvas to the glass.
+static void drawSettings() {
+  ClippedCanvas16 &c = canvasPresenter.canvas();
+  if (c.getBuffer() == nullptr) return;
+  const int S = SCREEN_SIZE;
+  // The energy diagram's dots stay off it (energyStep stands down while open).
+  energyLiftDots();
+  if (canvasPresenter.transitionActive()) canvasPresenter.endTransition();
+  settingsItems = settingsLayout();
+  const uint32_t t0 = micros();
+  if (settingsPage == deviceui::Page::TestPattern) {
+    testpattern::drawBase(c, settingsFonts, settingsItems, S, S);
+    const size_t bytes = (size_t)S * S * sizeof(uint16_t);
+    if (patternBase == nullptr) patternBase = (uint16_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+    if (patternBase != nullptr) memcpy(patternBase, c.getBuffer(), bytes);
+    testpattern::drawFingers(c, settingsFonts, &patternX, &patternY, patternFingers, S, S);
+  } else {
+    panelpainter::drawPage(c, settingsFonts, wantedThemeDark ? panelpainter::dark() : panelpainter::light(),
+                           settingsItems, S, S, deviceui::frameBand(S, S, SETTINGS_ROUND));
+  }
+  canvasPresenter.present();
+  pumpLvgl();
+  settingsDrawn = deviceui::describe(settingsPage, settingsItems);
+  settingsDrawnDark = wantedThemeDark;
+  Serial.printf("[settings] drew %s in %u ms\n", deviceui::pageName(settingsPage), (unsigned)((micros() - t0) / 1000));
+}
+
+// The page the settings open on: the PIN pad where the installed project has
+// a PIN not yet given, else the main page. No project, no PIN.
+static deviceui::Page settingsFirstPage() {
+  const bool pin = projectLoader.isLoaded() && !projectLoader.getProject().settingsPin.isEmpty() && !pinPassed;
+  if (pin) pinPad.entered.clear();
+  return pin ? deviceui::Page::Pin : deviceui::Page::Main;
+}
+
+// --- The WiFi page
+
+static void wifiStartScan() {
+  // With no credentials the radio was never started.
+  if (WiFi.getMode() == WIFI_OFF) WiFi.mode(WIFI_STA);
+  WiFi.scanDelete();
+  WiFi.scanNetworks(true, false);
+  wifiPage.scanning = true;
+  wifiPage.first = 0;
+}
+
+static void wifiPollScan() {
+  if (!wifiPage.scanning) return;
+  const int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) return;
+  std::vector<deviceui::Network> found;
+  for (int i = 0; i < n; i++)
+    found.push_back({WiFi.SSID(i).c_str(), (int)WiFi.RSSI(i), WiFi.encryptionType(i) != WIFI_AUTH_OPEN});
+  WiFi.scanDelete();
+  wifiPage.current = (wifi.up() ? WiFi.SSID() : wifi.ssid()).c_str();
+  wifiPage.networks = deviceui::listNetworks(found, wifiPage.current);
+  wifiPage.scanning = false;
+  Serial.printf("[settings] wifi scan: %d network(s)\n", n < 0 ? 0 : n);
+  if (settingsPage == deviceui::Page::Wifi) drawSettings();
+}
+
+static void wifiTry(const String &ssid, const String &pass) {
+  wifiTrySsid = ssid;
+  wifiTryPass = pass;
+  wifiTrying = true;
+  wifiTryMs = millis();
+  wifiPage.message = {std::string("Connecting to ") + ssid.c_str() + "...", deviceui::Tone::Muted};
+  Serial.printf("[settings] wifi: trying \"%s\"\n", ssid.c_str());
+  WiFi.disconnect(false);
+  wifi.begin(ssid, pass);
+  wifiBegunMs = millis() | 1;
+  settingsPage = deviceui::Page::Wifi;
+  drawSettings();
+}
+
+// Connected: saved, the MQTT part left as it was. Not in time: the old
+// network back, or none, and the page says so.
+static void wifiPollTry() {
+  if (!wifiTrying) return;
+  lastHumanInputMs = millis();  // someone waits for the answer
+  if (WiFi.status() == WL_CONNECTED && WiFi.SSID() == wifiTrySsid) {
+    wifiTrying = false;
+    WiFiCredentials creds;
+    configStorage.loadWiFiCredentials(creds);
+    creds.ssid = wifiTrySsid;
+    creds.password = wifiTryPass;
+    configStorage.saveWiFiCredentials(creds);
+    wifiPage.message = {};
+    Serial.printf("[settings] wifi: \"%s\" connected, saved\n", wifiTrySsid.c_str());
+    settingsPage = deviceui::Page::Main;
+    drawSettings();
     return;
   }
+  if (millis() - wifiTryMs < WIFI_TRY_MS) return;
+  wifiTrying = false;
+  WiFiCredentials old;
+  if (configStorage.loadWiFiCredentials(old) && !old.ssid.isEmpty()) {
+    WiFi.disconnect(false);
+    wifi.begin(old.ssid, old.password);
+    wifiBegunMs = millis() | 1;
+  } else {
+    wifi.stop();
+    wifiBegunMs = 0;
+  }
+  wifiPage.message = {std::string("Could not connect to ") + wifiTrySsid.c_str(), deviceui::Tone::Alarm};
+  Serial.printf("[settings] wifi: \"%s\" did not connect - the old network kept\n", wifiTrySsid.c_str());
+  drawSettings();
+}
 
-  if (wifiDownSinceMs == 0) {
-    wifiDownSinceMs = now;
-    wifiLastRetryMs = now;  // die Frist zaehlt ab jetzt, nicht ab dem Urknall
+// --- The MQTT page
+
+static void mqttOpen() {
+  WiFiCredentials creds;
+  configStorage.loadWiFiCredentials(creds);
+  mqttForm = deviceui::MqttForm();
+  mqttForm.host = creds.mqttHost.c_str();
+  mqttForm.port = std::to_string(creds.mqttPort > 0 ? creds.mqttPort : 1883);
+  mqttForm.user = creds.mqttUsername.c_str();
+  mqttForm.password = creds.mqttPassword.c_str();
+  settingsPage = deviceui::Page::Mqtt;
+}
+
+static void mqttTry() {
+  mqttTrying = true;
+  mqttTryMs = millis();
+  const String host = mqttForm.host.c_str();
+  const uint16_t port = (uint16_t)atoi(mqttForm.port.c_str());
+  mqttForm.message = "Connecting to " + mqttForm.host + ":" + mqttForm.port + "...";
+  drawSettings();
+  Serial.printf("[settings] mqtt: trying %s:%u\n", host.c_str(), (unsigned)port);
+  mqttClient.reconfigure(host, port, mqttForm.user.c_str(), mqttForm.password.c_str());
+}
+
+// Connected: saved, brokerHost the new one, the project's topics subscribed
+// again. Not in time: the old broker back, the page says so.
+static void mqttPollTry() {
+  if (!mqttTrying) return;
+  lastHumanInputMs = millis();
+  if (mqttClient.isConnected()) {
+    mqttTrying = false;
+    WiFiCredentials creds;
+    configStorage.loadWiFiCredentials(creds);
+    creds.mqttProtocol = "mqtt://";
+    creds.mqttHost = mqttForm.host.c_str();
+    creds.mqttPort = atoi(mqttForm.port.c_str());
+    creds.mqttUsername = mqttForm.user.c_str();
+    creds.mqttPassword = mqttForm.password.c_str();
+    configStorage.saveWiFiCredentials(creds);
+    brokerHost = creds.mqttHost;
+    brokerPort = (uint16_t)creds.mqttPort;
+    mqttDownSinceMs = 0;
+    topicsSubscribed = false;
+    mqttForm.message.clear();
+    Serial.printf("[settings] mqtt: %s:%u connected, saved\n", brokerHost.c_str(), (unsigned)brokerPort);
+    settingsPage = deviceui::Page::Main;
+    drawSettings();
     return;
   }
-  if (now - wifiDownSinceMs < WIFI_GRACE_MS) return;
-  if (now - wifiLastRetryMs < WIFI_RETRY_INTERVAL_MS) return;
+  if (millis() - mqttTryMs < MQTT_TRY_MS) return;
+  mqttTrying = false;
+  WiFiCredentials old;
+  configStorage.loadWiFiCredentials(old);
+  mqttClient.reconfigure(old.mqttHost, (uint16_t)old.mqttPort, old.mqttUsername, old.mqttPassword);
+  mqttForm.message = "Could not connect to " + mqttForm.host + ":" + mqttForm.port;
+  Serial.printf("[settings] mqtt: %s did not connect - the old broker kept\n", mqttForm.host.c_str());
+  drawSettings();
+}
 
-  wifiLastRetryMs = now;
-  wifiOwnRetryCount++;
-  // WiFi.begin() kehrt sofort zurueck, der Verbindungsaufbau laeuft im
-  // Hintergrund - die einfaedige Schleife darf hier nicht stehenbleiben,
-  // sonst tauscht man ein totes Panel gegen ein ruckelndes.
-  WiFi.begin(wifiCreds.ssid.c_str(), wifiCreds.password.c_str());
-  Serial.printf("[wifi] Aufsicht: Neuversuch %u (%us ohne Verbindung, letzter Grund %u)\n",
-                (unsigned)wifiOwnRetryCount, (unsigned)((now - wifiDownSinceMs) / 1000),
-                (unsigned)wifiLastDisconnectReason);
+// --- Opening and closing
+
+// By a person: the setup hold, or the project's button.
+static void settingsOpenByHand() {
+  if (settingsOpen) return;
+  settingsOpen = true;
+  settingsAuto = false;
+  settingsPage = settingsFirstPage();
+  if (projectLoader.isLoaded()) settingsKeepMagic = SETTINGS_KEEP_MAGIC;
+  openPopup = -1;
+  guards.clear();
+  if (keyboardOpen) closeKeyboard(false);
+  if (pickerOpen) closePicker(false);
+  // The gesture code forgets the contact that opened them; if a finger is
+  // still down (the hold), its lift must not tap the main page.
+  touchDown = false;
+  setupHoldConsumed = false;
+  setupHoldCountdownShown = false;
+  settingsContact = touchIsDown;
+  settingsSwallow = touchIsDown;
+  Serial.println("[settings] opened");
+  drawSettings();
+}
+
+// Back to the project; with none, only back to the main page.
+static void settingsClose(const char *why) {
+  if (patternBase != nullptr) heap_caps_free(patternBase);
+  patternBase = nullptr;
+  settingsPage = deviceui::Page::Main;
+  wifiTrying = false;
+  mqttTrying = false;
+  pinPassed = false;
+  if (!projectLoader.isLoaded()) {
+    Serial.printf("[settings] %s: no project to go back to, the main page\n", why);
+    return;
+  }
+  settingsOpen = false;
+  settingsAuto = false;
+  settingsKeepMagic = 0;
+  canvasPresenter.invalidateSlots();
+  Serial.printf("[settings] closed (%s)\n", why);
+}
+
+// --- The Display page: every choice saved and in effect at the tap.
+
+static void displayOpen() {
+  displayForm = deviceui::DisplayForm();
+  displayForm.displayOffSeconds = DeviceSettings::displayOffAfterSeconds();
+  displayForm.idleScreenId = DeviceSettings::idleScreenId().c_str();
+  keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), displayForm.layout);
+  if (projectLoader.isLoaded()) {
+    for (const auto &screen : projectLoader.getProject().screens) {
+      displayForm.screenIds.push_back(screen.id.c_str());
+      displayForm.screenNames.push_back(screen.name.c_str());
+    }
+  }
+  settingsPage = deviceui::Page::Display;
+}
+
+static void displayChoose(int index) {
+  deviceui::nextChoice(displayForm, index);
+  if (index == 0) DeviceSettings::setDisplayOffAfterSeconds(displayForm.displayOffSeconds);
+  if (index == 1) DeviceSettings::setIdleScreenId(displayForm.idleScreenId.c_str());
+  if (index == 2) DeviceSettings::setKeyboardLayout(keyboard::layoutName(displayForm.layout));
+  applyDeviceSettings();
+}
+
+static void settingsAct(const deviceui::Item &item) {
+  const int S = SCREEN_SIZE;
+  Serial.printf("[settings] %s: %s\n", deviceui::pageName(settingsPage), item.label.c_str());
+  switch (item.action) {
+    case deviceui::Action::Restart:
+      // A restart is a fresh start: on the project, if there is one.
+      settingsKeepMagic = 0;
+      delay(100);
+      ESP.restart();
+      break;
+    case deviceui::Action::Close:
+      if (!projectLoader.isLoaded()) break;
+      settingsClose("Close");
+      renderScreenIndex(currentScreenIndex);
+      break;
+    case deviceui::Action::OpenDisplay:
+      displayOpen();
+      drawSettings();
+      break;
+    case deviceui::Action::PinDigit:
+    case deviceui::Action::PinBackspace:
+    case deviceui::Action::PinOk: {
+      const std::string pin = projectLoader.getProject().settingsPin.c_str();
+      const deviceui::PinOutcome outcome = deviceui::pressPin(pinPad, item.action, item.index, pin, millis());
+      if (outcome == deviceui::PinOutcome::Accepted) {
+        pinPassed = true;
+        settingsPage = deviceui::Page::Main;
+        Serial.println("[settings] PIN accepted");
+      } else if (outcome == deviceui::PinOutcome::Wrong || outcome == deviceui::PinOutcome::Locked) {
+        Serial.printf("[settings] wrong PIN (%d)%s\n", pinPad.wrong, pinPad.locked(millis()) ? " - locked for a minute" : "");
+      }
+      drawSettings();
+      break;
+    }
+    case deviceui::Action::NextChoice:
+      displayChoose(item.index);
+      drawSettings();
+      break;
+    case deviceui::Action::OpenWifi:
+    case deviceui::Action::Rescan:
+      settingsPage = deviceui::Page::Wifi;
+      if (!wifiTrying) wifiPage.message = {};
+      wifiStartScan();
+      drawSettings();
+      break;
+    case deviceui::Action::PreviousPage:
+    case deviceui::Action::NextPage: {
+      const int rows = deviceui::networkRows(S, S, SETTINGS_ROUND);
+      wifiPage.first = max(0, wifiPage.first + (item.action == deviceui::Action::NextPage ? rows : -rows));
+      drawSettings();
+      break;
+    }
+    case deviceui::Action::PickNetwork:
+      if (item.index < 0 || item.index >= (int)wifiPage.networks.size() || wifiTrying) break;
+      wifiPick = wifiPage.networks[item.index];
+      if (!wifiPick.secure) {
+        wifiTry(wifiPick.ssid.c_str(), "");
+        break;
+      }
+      wifiKeys = keyboard::State();
+      keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), wifiKeys.layout);
+      wifiKeys.bounds = textfield::bounds(8, 63);  // WPA's own bounds
+      settingsPage = deviceui::Page::WifiPassword;
+      drawSettings();
+      break;
+    case deviceui::Action::OpenMqtt:
+      mqttOpen();
+      drawSettings();
+      break;
+    case deviceui::Action::EditField:
+      if (mqttTrying) break;
+      mqttField = (deviceui::MqttField)item.index;
+      mqttKeys = deviceui::editField(mqttForm, mqttField, keyboard::Layout::EnUS);
+      keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), mqttKeys.layout);
+      settingsPage = deviceui::Page::MqttField;
+      drawSettings();
+      break;
+    case deviceui::Action::ToggleMore:
+      mqttForm.more = !mqttForm.more;
+      drawSettings();
+      break;
+    case deviceui::Action::Save:
+      if (!mqttTrying && deviceui::canSave(mqttForm)) mqttTry();
+      break;
+    case deviceui::Action::KeyPress: {
+      if (settingsPage == deviceui::Page::MqttField) {
+        const keyboard::Key *key = deviceui::keyOf(mqttKeys, item.index, S, S, SETTINGS_ROUND);
+        if (key == nullptr) break;
+        const keyboard::Outcome outcome = keyboard::press(mqttKeys, *key);
+        if (outcome == keyboard::Outcome::Send) deviceui::takeField(mqttForm, mqttField, mqttKeys.text);
+        if (outcome != keyboard::Outcome::None) settingsPage = deviceui::Page::Mqtt;
+        drawSettings();
+        break;
+      }
+      const keyboard::Key *key = deviceui::keyOf(wifiKeys, item.index, S, S, SETTINGS_ROUND);
+      if (key == nullptr) break;
+      const keyboard::Outcome outcome = keyboard::press(wifiKeys, *key);
+      if (outcome == keyboard::Outcome::Cancel) settingsPage = deviceui::Page::Wifi;
+      if (outcome == keyboard::Outcome::Send) {
+        wifiTry(wifiPick.ssid.c_str(), wifiKeys.text.c_str());
+        break;
+      }
+      drawSettings();
+      break;
+    }
+    case deviceui::Action::Back:
+      if (settingsPage == deviceui::Page::Pin) {
+        // No PIN, no settings: back to the project.
+        settingsClose("PIN not given");
+        renderScreenIndex(currentScreenIndex);
+        break;
+      }
+      settingsPage = settingsPage == deviceui::Page::WifiPassword ? deviceui::Page::Wifi
+                     : settingsPage == deviceui::Page::MqttField  ? deviceui::Page::Mqtt
+                                                                  : deviceui::Page::Main;
+      drawSettings();
+      break;
+    case deviceui::Action::OpenTestPattern:
+      settingsPage = deviceui::Page::TestPattern;
+      patternFingers = 0;
+      drawSettings();
+      break;
+    case deviceui::Action::TestInterfaceOff:
+      // Off is harmless, so it asks for nothing (decision 15); as hil-off does.
+      DeviceSettings::setTestInterface(false, "");
+      settingsKeepMagic = 0;
+      delay(100);
+      ESP.restart();
+      break;
+    default:
+      Serial.printf("[settings] \"%s\" is not built yet\n", item.label.c_str());
+      break;
+  }
+}
+
+// The finger, as the settings see it: down while the chip reports it, and
+// for RELEASE_DEBOUNCE_MS after - a shorter silence is a scan gap.
+static bool settingsFinger(unsigned long now) {
+  if (touchIsDown) {
+    settingsLastDownMs = now;
+    settingsLastX = touchX;
+    settingsLastY = touchY;
+    return true;
+  }
+  return settingsLastDownMs != 0 && now - settingsLastDownMs < RELEASE_DEBOUNCE_MS;
+}
+
+// The test pattern's pass: the finger drawn where it lies (this chip reports
+// one), as often as the panel takes it; a long press goes back (decision 11).
+static void testPatternLoop(unsigned long now, bool finger) {
+  if (finger) {
+    if (displayIsOff) wakeDisplay();
+    lastHumanInputMs = now;
+  }
+  if (patternBack.sample(finger ? 1 : 0, settingsLastX, settingsLastY, now)) {
+    settingsPage = deviceui::Page::Main;
+    if (patternBase != nullptr) heap_caps_free(patternBase);
+    patternBase = nullptr;
+    // The finger that held is still down: its lift must not tap the main page.
+    settingsContact = true;
+    settingsSwallow = true;
+    Serial.println("[settings] test pattern: long press, back to the main page");
+    drawSettings();
+    return;
+  }
+  const uint8_t n = finger ? 1 : 0;
+  const bool changed = n != patternFingers || (n && (patternX != settingsLastX || patternY != settingsLastY));
+  if (!changed || now - patternDrawnMs < 33 || patternBase == nullptr) return;
+  patternFingers = n;
+  patternX = settingsLastX;
+  patternY = settingsLastY;
+  ClippedCanvas16 &c = canvasPresenter.canvas();
+  memcpy(c.getBuffer(), patternBase, (size_t)SCREEN_SIZE * SCREEN_SIZE * sizeof(uint16_t));
+  testpattern::drawFingers(c, settingsFonts, &patternX, &patternY, patternFingers, SCREEN_SIZE, SCREEN_SIZE);
+  canvasPresenter.present();
+  patternDrawnMs = now;
+}
+
+// Every pass while the settings are open: the state looked at twice a second
+// and drawn again when what it says changed; a tap acts where it went down
+// and came up on the same item.
+static void settingsLoop() {
+  const unsigned long now = millis();
+  wifiPollScan();
+  wifiPollTry();
+  mqttPollTry();
+  const bool finger = settingsFinger(now);
+  if (settingsPage == deviceui::Page::TestPattern) {
+    testPatternLoop(now, finger);
+    return;
+  }
+  if (now - settingsCheckMs >= 500) {
+    settingsCheckMs = now;
+    if (deviceui::describe(settingsPage, settingsLayout()) != settingsDrawn || settingsDrawnDark != wantedThemeDark)
+      drawSettings();
+  }
+  if (finger && !settingsContact) {
+    settingsContact = true;
+    settingsDownX = settingsLastX;
+    settingsDownY = settingsLastY;
+    settingsSwallow = displayIsOff;  // a first touch on a dark display only wakes it
+    if (displayIsOff) wakeDisplay();
+    lastHumanInputMs = now;
+  } else if (finger) {
+    lastHumanInputMs = now;
+  } else if (settingsContact) {
+    settingsContact = false;
+    if (!settingsSwallow) {
+      const deviceui::Item *down = deviceui::itemAt(settingsItems, settingsDownX, settingsDownY);
+      const deviceui::Item *up = deviceui::itemAt(settingsItems, settingsLastX, settingsLastY);
+      if (down != nullptr && down == up) settingsAct(*down);
+    }
+    settingsSwallow = false;
+  }
+}
+
+// The touch lines over USB (TestInterfaceSwitch.h): registered at boot,
+// before the network, since a first setup has none. One finger: the chip
+// reports one.
+static void setupUsbTouch() {
+  testInterfaceSwitch.setUi([]() -> String {
+    return settingsOpen ? String(deviceui::describe(settingsPage, settingsItems).c_str()) : String();
+  });
+  testInterfaceSwitch.setTouch([](const int16_t *xs, const int16_t *ys, uint8_t n, bool down) {
+    if (down && n > 0) {
+      touchX = xs[0];
+      touchY = ys[0];
+    }
+    touchIsDown = down && n > 0;
+    // Held against the real chip, which reads idle, for as long as the line
+    // keeps refreshing it; a lift ends it at once.
+    touchInjectUntilMs = touchIsDown ? millis() + TOUCH_INJECT_HOLD_MS : 0;
+  });
 }
 
 static void setupWiFi() {
   WiFiCredentials creds;
-  bool haveCreds = configStorage.loadWiFiCredentials(creds) && !creds.ssid.isEmpty();
+  const bool haveCreds = configStorage.loadWiFiCredentials(creds) && !creds.ssid.isEmpty();
+  // Before WiFi.begin(), so a failure on the first attempt leaves its reason too.
+  WiFi.onEvent(onWiFiEvent);
 
-  if (haveCreds) {
-    // Vor WiFi.begin() registrieren, damit auch ein Fehlschlag beim ersten
-    // Verbindungsaufbau seinen Grund hinterlaesst.
-    WiFi.onEvent(onWiFiEvent);
-    wifiCreds = creds;
-    wifiHaveCreds = true;
-    displayAdapter.showLines({"Connecting", "to WiFi...", creds.ssid});
+  if (!haveCreds) {
+    // No access point any more (decision 1): the settings say WiFi is not set
+    // up. The radio and the network stack come up all the same, without
+    // joining anything - the test interface below opens a socket, and lwIP
+    // asserts on one opened before its stack exists; the scan needs station
+    // mode anyway.
+    Serial.println("[wifi] no credentials - the device settings show it");
     WiFi.mode(WIFI_STA);
-    WiFi.begin(creds.ssid.c_str(), creds.password.c_str());
-
-    unsigned long start = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - start < 30000) {
+  } else {
+    displayAdapter.showLines({"Connecting", "to WiFi...", creds.ssid});
+    uint32_t holdBackMs = 0;
+    if (lateWifiMagic == LATE_WIFI_MAGIC) {
+      lateWifiMagic = 0;
+      lateWifiBootSeconds = lateWifiSeconds;
+      holdBackMs = lateWifiSeconds * 1000UL;
+      Serial.printf("[wifi] held back %us by ?set=latewifi\n", (unsigned)lateWifiSeconds);
+    }
+    wifi.begin(creds.ssid, creds.password, holdBackMs);
+    wifiBegunMs = millis() | 1;
+    // A wait, not a verdict: ten seconds, then on either way.
+    for (int i = 0; i < 40 && !wifi.up(); i++) {
+      wifi.tick();
       delay(250);
     }
-
-    if (WiFi.status() == WL_CONNECTED) {
+    if (wifi.up()) {
       creds.lastIP = WiFi.localIP().toString();
-      // Das Display ist beim Start an, also gilt hier dieselbe Regel.
-      setWiFiPowerSave(false);
       creds.lastRSSI = WiFi.RSSI();
       configStorage.saveWiFiCredentials(creds);
       Serial.printf("[wifi] connected: %s (%d dBm)\n", creds.lastIP.c_str(), creds.lastRSSI);
-      setupModeActive = false;
-
-      setupMqtt(creds);
-      loadAndRenderProject();
-      subscribeToAllTopics();
-
-      testInterface.setScreenSwitchHandler(renderScreenIndex);
-      testInterface.setTopicValueHandler([](const String &topic) { return projectLoader.getTopicValue(topic); });
-#if INPUT_DEBUG
-      testInterface.setPanelShadowHandler([]() -> const uint16_t * { return panelShadow; });
-      // Guarded with the rest of the diagnosis surface: the suppression
-      // window it writes to only exists in that build, so registering it
-      // unconditionally would break the moment INPUT_DEBUG is turned off -
-      // a build failure hiding in a flag nobody flips often.
-      testInterface.setTouchHandler([](int16_t x, int16_t y, bool down) {
-        touchX = x;
-        touchY = y;
-        touchIsDown = down;
-        // A lift ends the hold rather than extending it, so the release
-        // debounce runs against the real panel (also reading idle) instead
-        // of against 400ms of frozen injected state.
-        touchInjectUntilMs = down ? millis() + TOUCH_INJECT_HOLD_MS : 0;
-      });
-#endif
-      // Apply a saved setting immediately. Without this the value sits in
-      // NVS and the running firmware keeps the one it read at boot -
-      // someone changes the timeout, watches nothing happen, and concludes
-      // it did not save.
-      testInterface.setSignalModeHandler([](int wunsch) -> bool {
-        setSignalMode(wunsch < 0 ? !signalModeActive : (wunsch != 0));
-        return signalModeActive;
-      });
-      testInterface.setSettingsChangedHandler(applyDeviceSettings);
-      testInterface.setScreenListHandler(buildScreenListJson);
-      testInterface.setInputHandler([](const String &buttonId, bool deferRender, int count) {
-        dispatchDetents(buttonId.c_str(), count);
-        // The navigation rate limit is there for a physical turn, where the
-        // next detent is milliseconds away. An HTTP caller is not turning
-        // anything: it dispatches one input and photographs the panel the
-        // moment this returns, so a withheld frame would hand it the
-        // previous screen - a race that reads exactly like "the action never
-        // ran". Forced out here rather than left to the leading edge, which
-        // only happens to cover it while navFrameMs stays below the time a
-        // snapshot takes.
-        if (!deferRender) renderPendingScreen();
-      });
-#if INPUT_DEBUG
-      // GET /api/debug?set=touchPeriodMs=30 adjusts the touch sample
-      // period per request - the polling-rate hypothesis is tested over
-      // HTTP rather than one reflash per candidate value.
-      testInterface.setPickerHandler([]() -> String {
-        if (!pickerOpen) return String("{\"open\":false}");
-        return String(timepicker::describe(pickerState, pickerFrame).c_str());
-      });
-      testInterface.setKeyboardHandler([]() -> String {
-        if (!keyboardOpen) return String("{\"open\":false}");
-        return String(keyboard::describe(keyboardState, keyboardFrame).c_str());
-      });
-      testInterface.setDebugHandler([](const String &setArg) {
-        if (setArg.startsWith("touchPeriodMs=")) {
-          long v = setArg.substring(14).toInt();
-          if (v >= 1 && v <= 500) touchPeriodMs = (uint32_t)v;
-        } else if (setArg.startsWith("navFrameMs=")) {
-          // 0 lifts the limit entirely (every detent repaints), which is how
-          // the before/after can be compared without reflashing.
-          long v = setArg.substring(11).toInt();
-          if (v >= 0 && v <= 2000) navFrameMs = (uint32_t)v;
-        }
-        // Plain text rather than the JSON blob: this one is read by a human
-        // who is asking why something did not appear.
-        // set=theme=dark|light: what schaltli/state/theme would do, without
-        // a broker - for the HIL dark pass and for looking at it by hand.
-        if (setArg.startsWith("theme=")) {
-          wantedThemeDark = themevariant::isDarkPayload(setArg.substring(6));
-          applyWantedTheme();
-        }
-        // set=restart: a restart as after a power cut, half a second after
-        // this answer - for the HIL checks that nothing is kept over one
-        // (designer contract 2.9: a local topic starts at initial again).
-        if (setArg == "restart") {
-          restartAtMs = millis() + 500;
-          return String("restarting");
-        }
-        // set=charts: the charts' history it holds (ChartFeed::describe).
-        if (setArg == "charts") return chartFeed.describe();
-        // set=camerastats=reset, set=cameraperiod=<ms>: for the Camera's HIL.
-        if (setArg == "camerastats=reset") cameraResetStats();
-        if (setArg.startsWith("cameraperiod=")) cameraFeed.setMinPeriodMs((uint32_t)setArg.substring(13).toInt());
-        // ?set=chartpulse=off stills the NowPoint for a test comparing pixels; =on again.
-        if (setArg == "chartpulse=off" || setArg == "chartpulse=on") {
-          chartFeed.setPulsing(setArg == "chartpulse=on");
-          return chartFeed.describe();
-        }
-        if (setArg == "describe") {
-          return screenRenderer ? screenRenderer->describeScreen(currentScreenIndex)
-                                : String("no renderer\n");
-        }
-        return buildDebugJson();
-      });
-#endif
-      if (testInterface.begin(canvasPresenter.canvas())) {
-        Serial.printf("[test] http://%s/\n", creds.lastIP.c_str());
-        // Said again now that it answers: MQTT may have connected before
-        // it started, and the hello then emptied test-interface.
-        if (mqttClient.isConnected()) publishHello();
-      }
-      // What hil-diag adds over USB: the broker connection and its history.
-      testInterfaceSwitch.setDiag([]() {
-        return String("mqtt ") + (mqttClient.isConnected() ? "connected" : "down") +
-               " (connects " + String(mqttClient.connectCount()) + ", reconnect attempts " + String(mqttClient.reconnectCount()) +
-               ", last state " + String(mqttClient.lastDisconnectState()) + "), test interface " +
-               (testInterface.isRunning() ? "running" : "off");
-      });
-
-      // Nothing installed yet: say so on screen rather than leaving a blank
-      // panel that looks like a failure.
-      if (!projectLoader.isLoaded()) {
-        displayAdapter.showLines({"Ready", creds.lastIP, "no project yet"});
-      }
-      return;
+    } else {
+      Serial.println("[wifi] no WiFi yet - carrying on, the supervisor keeps trying");
     }
-    Serial.println("[wifi] connect failed - entering setup mode");
   }
 
-  setupModeActive = true;
-  wifiSetupServer.start();
+  // The settings open by themselves with no WiFi (decision 5) or no project,
+  // and again after a deploy that came while a person had them open. Decided
+  // before the project loads, so it is not drawn first and then covered.
+  const bool kept = settingsKeepMagic == SETTINGS_KEEP_MAGIC;
+  settingsOpen = kept || !wifi.up();
+  settingsAuto = !kept;
+
+  setupMqtt(creds);
+  loadAndRenderProject();
+  if (!projectLoader.isLoaded()) {
+    // No project: the status screen of #80. Nothing to go back to.
+    settingsOpen = true;
+    settingsAuto = true;
+  }
+  if (settingsOpen) {
+    settingsPage = settingsFirstPage();
+    drawSettings();
+  }
+  subscribeToAllTopics();
+
+  testInterface.setScreenSwitchHandler(renderScreenIndex);
+  testInterface.setTopicValueHandler([](const String &topic) { return projectLoader.getTopicValue(topic); });
+#if INPUT_DEBUG
+  testInterface.setPanelShadowHandler([]() -> const uint16_t * { return panelShadow; });
+  // Guarded with the rest of the diagnosis surface: the suppression
+  // window it writes to only exists in that build, so registering it
+  // unconditionally would break the moment INPUT_DEBUG is turned off -
+  // a build failure hiding in a flag nobody flips often.
+  testInterface.setTouchHandler([](int16_t x, int16_t y, bool down) {
+    touchX = x;
+    touchY = y;
+    touchIsDown = down;
+    // A lift ends the hold rather than extending it, so the release
+    // debounce runs against the real panel (also reading idle) instead
+    // of against 400ms of frozen injected state.
+    touchInjectUntilMs = down ? millis() + TOUCH_INJECT_HOLD_MS : 0;
+  });
+#endif
+  // Apply a saved setting immediately. Without this the value sits in
+  // NVS and the running firmware keeps the one it read at boot -
+  // someone changes the timeout, watches nothing happen, and concludes
+  // it did not save.
+  testInterface.setSignalModeHandler([](int wunsch) -> bool {
+    setSignalMode(wunsch < 0 ? !signalModeActive : (wunsch != 0));
+    return signalModeActive;
+  });
+  testInterface.setSettingsChangedHandler(applyDeviceSettings);
+  testInterface.setScreenListHandler(buildScreenListJson);
+  testInterface.setInputHandler([](const String &buttonId, bool deferRender, int count) {
+    dispatchDetents(buttonId.c_str(), count);
+    // The navigation rate limit is there for a physical turn, where the
+    // next detent is milliseconds away. An HTTP caller is not turning
+    // anything: it dispatches one input and photographs the panel the
+    // moment this returns, so a withheld frame would hand it the
+    // previous screen - a race that reads exactly like "the action never
+    // ran". Forced out here rather than left to the leading edge, which
+    // only happens to cover it while navFrameMs stays below the time a
+    // snapshot takes.
+    if (!deferRender) renderPendingScreen();
+  });
+#if INPUT_DEBUG
+  // GET /api/debug?set=touchPeriodMs=30 adjusts the touch sample
+  // period per request - the polling-rate hypothesis is tested over
+  // HTTP rather than one reflash per candidate value.
+  testInterface.setPickerHandler([]() -> String {
+    if (!pickerOpen) return String("{\"open\":false}");
+    return String(timepicker::describe(pickerState, pickerFrame).c_str());
+  });
+  testInterface.setKeyboardHandler([]() -> String {
+    if (!keyboardOpen) return String("{\"open\":false}");
+    return String(keyboard::describe(keyboardState, keyboardFrame).c_str());
+  });
+  testInterface.setDebugHandler([](const String &setArg) {
+    if (setArg.startsWith("touchPeriodMs=")) {
+      long v = setArg.substring(14).toInt();
+      if (v >= 1 && v <= 500) touchPeriodMs = (uint32_t)v;
+    } else if (setArg.startsWith("navFrameMs=")) {
+      // 0 lifts the limit entirely (every detent repaints), which is how
+      // the before/after can be compared without reflashing.
+      long v = setArg.substring(11).toInt();
+      if (v >= 0 && v <= 2000) navFrameMs = (uint32_t)v;
+    }
+    // Plain text rather than the JSON blob: this one is read by a human
+    // who is asking why something did not appear.
+    // set=theme=dark|light: what schaltli/state/theme would do, without
+    // a broker - for the HIL dark pass and for looking at it by hand.
+    if (setArg.startsWith("theme=")) {
+      wantedThemeDark = themevariant::isDarkPayload(setArg.substring(6));
+      applyWantedTheme();
+    }
+    // set=restart: a restart as after a power cut, half a second after
+    // this answer - for the HIL checks that nothing is kept over one
+    // (designer contract 2.9: a local topic starts at initial again).
+    if (setArg == "restart") {
+      restartAtMs = millis() + 500;
+      return String("restarting");
+    }
+    // set=settings: the open settings page as hil-ui describes it over USB,
+    // for a test that has only the network ("none" when none is open).
+    if (setArg == "settings") {
+      return settingsOpen ? String(deviceui::describe(settingsPage, settingsItems).c_str()) : String("none");
+    }
+    // set=latewifi=<s>: a restart whose WiFi.begin() is held back that long,
+    // longer than the boot waits - a WiFi that does not answer, for the
+    // settings' HIL (as on the rgbpanel boards, hil/settings-wifi-late.js).
+    if (setArg.startsWith("latewifi=")) {
+      lateWifiSeconds = (uint32_t)setArg.substring(9).toInt();
+      lateWifiMagic = LATE_WIFI_MAGIC;
+      restartAtMs = millis() + 500;
+      return String(String("restarting with WiFi held back ") + String(lateWifiSeconds) + " s\n");
+    }
+    // set=charts: the charts' history it holds (ChartFeed::describe).
+    if (setArg == "charts") return chartFeed.describe();
+    // set=camerastats=reset, set=cameraperiod=<ms>: for the Camera's HIL.
+    if (setArg == "camerastats=reset") cameraResetStats();
+    if (setArg.startsWith("cameraperiod=")) cameraFeed.setMinPeriodMs((uint32_t)setArg.substring(13).toInt());
+    // ?set=chartpulse=off stills the NowPoint for a test comparing pixels; =on again.
+    if (setArg == "chartpulse=off" || setArg == "chartpulse=on") {
+      chartFeed.setPulsing(setArg == "chartpulse=on");
+      return chartFeed.describe();
+    }
+    if (setArg == "describe") {
+      return screenRenderer ? screenRenderer->describeScreen(currentScreenIndex)
+                            : String("no renderer\n");
+    }
+    return buildDebugJson();
+  });
+#endif
+  // Bound with or without an address: it answers once the WiFi is there.
+  if (testInterface.begin(canvasPresenter.canvas())) {
+    Serial.println("[test] test interface on :80");
+    // Said again now that it answers: MQTT may have connected before
+    // it started, and the hello then emptied test-interface.
+    if (mqttClient.isConnected()) publishHello();
+  }
+  // What hil-diag adds over USB: the broker connection and its history.
+  testInterfaceSwitch.setDiag([]() {
+    return wifi.report() + String("mqtt ") + (mqttClient.isConnected() ? "connected" : "down") +
+           " (connects " + String(mqttClient.connectCount()) + ", reconnect attempts " + String(mqttClient.reconnectCount()) +
+           ", last state " + String(mqttClient.lastDisconnectState()) + "), test interface " +
+           (testInterface.isRunning() ? "running" : "off");
+  });
 }
 
 // ------------------------------------------------------------------ entry
@@ -3665,6 +4290,7 @@ void setup() {
   wifiSetupServer.setScreenListHandler(buildScreenListJson);
   wifiSetupServer.setSettingsChangedHandler(applyDeviceSettings);
 
+  setupUsbTouch();
   setupWiFi();
 }
 
@@ -3752,7 +4378,7 @@ static int pullTabShownScreen = -1;
 
 static void pullTabStep() {
   if (screenRenderer == nullptr || !projectLoader.isLoaded() || displayIsOff || touchIsDown || dragActive || dragAnimating ||
-      signalModeActive || setupModeActive || pendingScreenRender || canvasPresenter.transitionActive() || openPopup >= 0)
+      signalModeActive || setupModeActive || settingsOpen || pendingScreenRender || canvasPresenter.transitionActive() || openPopup >= 0)
     return;
   const int nudge = testInterface.isRunning() ? 0 : screengraph::nudgeAt((long)millis());
   if (currentScreenIndex != pullTabShownScreen) {
@@ -3779,7 +4405,7 @@ static bool chartPulseShown = false;
 
 static void chartPulseStep() {
   if (screenRenderer == nullptr || !projectLoader.isLoaded() || displayIsOff || touchIsDown || dragActive || dragAnimating ||
-      signalModeActive || setupModeActive || pendingScreenRender || canvasPresenter.transitionActive() || openPopup >= 0)
+      signalModeActive || setupModeActive || settingsOpen || pendingScreenRender || canvasPresenter.transitionActive() || openPopup >= 0)
     return;
   const unsigned long now = millis();
   if (now - chartPulseLastMs < 50) return;
@@ -3800,7 +4426,7 @@ static void chartPulseStep() {
 
 static void energyStep() {
   if (screenRenderer == nullptr || !projectLoader.isLoaded() || displayIsOff || touchIsDown || dragActive ||
-      dragAnimating || signalModeActive || setupModeActive || pendingScreenRender || canvasPresenter.transitionActive())
+      dragAnimating || signalModeActive || setupModeActive || settingsOpen || pendingScreenRender || canvasPresenter.transitionActive())
     return;
   const unsigned long now = millis();
   if (now - energyLastStepMs < ENERGY_STEP_MS) return;
@@ -3944,7 +4570,7 @@ static bool cameraMissingShown = false;
 
 static void cameraStep() {
   const ScreenObject *camera = nullptr;
-  if (screenRenderer != nullptr && projectLoader.isLoaded() && !displayIsOff && !setupModeActive && !signalModeActive) {
+  if (screenRenderer != nullptr && projectLoader.isLoaded() && !displayIsOff && !setupModeActive && !settingsOpen && !signalModeActive) {
     const ProjectConfig &project = projectLoader.getProject();
     const int index = activeScreen();
     if (index >= 0 && index < (int)project.screens.size())
@@ -3991,8 +4617,9 @@ static void instrumentStep() {
   static const void* framedProject = nullptr;
   // A dark panel swings nothing: every needle stands on its value, so the
   // glass shows the right one the moment it wakes.
-  if (displayIsOff) instrumentMotion.reset();
-  if (!screenRenderer || !projectLoader.isLoaded() || displayIsOff) return;
+  // Nor behind the device settings: values wait there, as with the keyboard.
+  if (displayIsOff || settingsOpen) instrumentMotion.reset();
+  if (!screenRenderer || !projectLoader.isLoaded() || displayIsOff || settingsOpen) return;
   const ProjectConfig& project = projectLoader.getProject();
   const int screen = activeScreen();
   if (screen != framedScreen || framedProject != (const void*)&project.screens) {
@@ -4048,7 +4675,7 @@ void loop() {
       chartFeedPopup = popup;
       chartFeed.update(project, currentScreenIndex, popup, mqttClient);
     }
-    if (chartFeed.takeRedraw() && currentScreenIndex < (int)project.screens.size() &&
+    if (chartFeed.takeRedraw() && !settingsOpen && currentScreenIndex < (int)project.screens.size() &&
         (ChartFeed::hasChart(project.screens[currentScreenIndex].objects) || popup >= 0)) {
       canvasPresenter.invalidateSlots();
       renderScreenIndex(currentScreenIndex);
@@ -4154,17 +4781,23 @@ void loop() {
   // Vor dem MQTT-Abschnitt: ohne WLAN bricht mqttClient.loop() ohnehin sofort
   // ab, und eine gerade wiederhergestellte Verbindung soll im selben
   // Durchlauf genutzt werden koennen.
-  PHASE("wifi", superviseWiFi());
+  if (wifi.tick() && settingsOpen && settingsAuto && projectLoader.isLoaded()) {
+    // Opened by the device for a missing WiFi: closed again now it is back.
+    settingsClose("wifi up");
+    renderScreenIndex(currentScreenIndex);
+  }
   // Nach superviseWiFi(), damit ein gerade wiederhergestelltes WLAN im
   // selben Durchlauf schon einen Pegel liefert statt "kein WLAN".
   PHASE("signal", updateSignalMode());
   PHASE("mqtt", mqttClient.loop());
   PHASE("subscribe", subscribeToAllTopics());
 
-  PHASE("touch", pollTouchGesturesRecorded());
+  // The device settings take the touch while open; the gestures wait.
+  if (settingsOpen) PHASE("settings", settingsLoop());
+  else PHASE("touch", pollTouchGesturesRecorded());
   PHASE("drag", updateDragAnimation());
   updateDisplayBlanking();
-  PHASE("prerender", prerenderNeighbours());
+  if (!settingsOpen) PHASE("prerender", prerenderNeighbours());
   watchForOffCentre();
   PHASE("encoder", pollEncoder());
   pollKey();

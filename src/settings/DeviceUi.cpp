@@ -1,6 +1,7 @@
 #include "DeviceUi.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace deviceui {
@@ -175,7 +176,104 @@ Area contentArea(int width, int height, bool round) {
 
 // --- The main page
 
+namespace {
+
+// Half the width of a round screen of diameter `d` at the row from y0 to y1:
+// the circle's chord at whichever edge lies farther from the middle.
+int chordHalf(int d, int y0, int y1) {
+  const double r = d / 2.0;
+  const double dy = std::max(std::fabs(y0 - r), std::fabs(y1 - r));
+  return dy >= r ? 0 : (int)std::sqrt(r * r - dy * dy);
+}
+
+// The main page on a round screen (the Knob, the LiliGo; K1): the same
+// items as on a rectangle, stacked down the glass, each as wide as the
+// circle is at its height less a margin - the square inside the circle left
+// a long line cut and the top and bottom empty (2026-11-28). The name stands
+// alone (the IP is in the WiFi entry), the version under it, on two lines
+// when it is a long one of a build of one's own: the LiliGo's smallest face
+// is 13 px, and neither fitted in one line there. «Restart» and «Close» at
+// the bottom.
+std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
+  std::vector<Item> out;
+  const int d = std::min(width, height);
+  const int ox = (width - d) / 2, oy = (height - d) / 2;
+  const int u = std::max(12, d / 17);
+  const int margin = std::max(4, d / 40);
+  const int entryH = u * 13 / 10;
+  const int row = rowOf(u);
+  // Centred across the circle at its height.
+  auto across = [&](ItemKind kind, Action action, int y, int h, const std::string& label) {
+    const int half = std::max(u, chordHalf(d, y - oy, y - oy + h) - margin);
+    return make(kind, action, 0, ox + d / 2 - half, y, 2 * half, h, label);
+  };
+  int y = oy + d * 12 / 100;
+  out.push_back(across(ItemKind::Title, Action::None, y, u * 3 / 2, HEADLINE));
+  y += u * 3 / 2;
+  if (!s.hasProject) {
+    // Two lines: it does not fit in one here, not even in the smallest face.
+    Item line = across(ItemKind::Text, Action::None, y, 2 * u, NO_PROJECT_LINE);
+    line.lines = 2;
+    out.push_back(line);
+    y += 2 * u;
+  }
+  Item name = across(ItemKind::Text, Action::None, y, u, s.deviceName);
+  name.tone = Tone::Muted;
+  out.push_back(name);
+  y += u;
+  const std::string versionLabel = "Version: " + s.firmware;
+  const int versionLines = versionLabel.size() > 26 ? 2 : 1;
+  Item version = across(ItemKind::Text, Action::None, y, versionLines * u * 4 / 5, versionLabel);
+  version.tone = Tone::Muted;
+  version.lines = versionLines;
+  out.push_back(version);
+  y += versionLines * u * 4 / 5 + u / 4;
+
+  if (s.testInterfaceOn) {
+    Item ti = across(ItemKind::Entry, Action::TestInterfaceOff, y, entryH, "Test interface on");
+    ti.tone = Tone::Alarm;
+    ti.detail = "tap to switch it off";
+    ti.detailTone = Tone::Alarm;
+    out.push_back(ti);
+    y += entryH;
+  }
+  const Line wifi = wifiLine(s);
+  const Line mqtt = mqttLine(s);
+  const struct {
+    const char* name;
+    Action action;
+    Line line;
+  } entries[] = {
+      {"WiFi", Action::OpenWifi, wifi},
+      {"MQTT", Action::OpenMqtt, mqtt},
+      {"Display", Action::OpenDisplay, {"", Tone::Muted}},
+      {"Test pattern", Action::OpenTestPattern, {"", Tone::Muted}},
+  };
+  for (const auto& e : entries) {
+    Item item = across(ItemKind::Entry, e.action, y, entryH, e.name);
+    item.detail = e.line.text;
+    item.detailTone = e.line.tone;
+    out.push_back(item);
+    y += entryH;
+  }
+  y += u / 4;
+  // The buttons: the chord at their row, split in two, or one in the middle.
+  const Item bar = across(ItemKind::Button, Action::None, y, row, "");
+  if (s.hasProject) {
+    const int halfW = bar.w / 2;
+    out.push_back(make(ItemKind::Button, Action::Restart, 0, bar.x, y, halfW, row, "Restart"));
+    out.push_back(make(ItemKind::Button, Action::Close, 0, bar.x + halfW, y, bar.w - halfW, row, "Close"));
+  } else {
+    const int w = std::min(bar.w, d / 3);
+    out.push_back(make(ItemKind::Button, Action::Restart, 0, ox + (d - w) / 2, y, w, row, "Restart"));
+  }
+  return out;
+}
+
+}  // namespace
+
 std::vector<Item> layoutMain(const Status& s, int width, int height, bool round) {
+  if (round) return layoutMainRound(s, width, height);
   std::vector<Item> out;
   const Area a = contentArea(width, height, round);
   const int u = unitOf(a);

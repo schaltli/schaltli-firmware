@@ -106,6 +106,10 @@ public:
   bool active() const { return active_; }
   const String &ssid() const { return ssid_; }
   uint32_t ups() const { return ups_; }
+  // How often it called WiFi.begin() itself, and how long the link has been
+  // down (0 while up) - the knob's /api/debug has said both since 2026-08.
+  uint32_t retries() const { return retries_; }
+  uint32_t downMs() const { return up_ || downSinceMs_ == 0 ? 0 : millis() - downSinceMs_; }
 
   String report() const
   {

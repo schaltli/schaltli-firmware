@@ -109,6 +109,7 @@ struct Item {
   Tone tone = Tone::Normal;
   Tone detailTone = Tone::Muted;
   bool marked = false; // the current network; a live OK; a Text that is the line typed into
+  int lines = 1;       // a Text broken over this many lines, each h / lines tall (round screens)
 };
 
 // Where the content goes: a rectangular screen keeps a margin inside the

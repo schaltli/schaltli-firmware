@@ -140,6 +140,22 @@ inline void drawItem(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, 
         drawText(c, fonts, it.label, it.x + it.h / 3, it.y, it.w - 2 * (it.h / 3), it.h, 0.6f, false, p.text, Align::Left);
         break;
       }
+      if (it.lines == 2) {
+        // Broken at the space nearest the middle, a line in each half.
+        const std::string& t = it.label;
+        size_t cut = std::string::npos;
+        for (size_t i = 0; i < t.size(); i++)
+          if (t[i] == ' ' && (cut == std::string::npos || (i > t.size() / 2 ? i - t.size() / 2 : t.size() / 2 - i) <
+                                                              (cut > t.size() / 2 ? cut - t.size() / 2 : t.size() / 2 - cut)))
+            cut = i;
+        if (cut != std::string::npos) {
+          const int half = it.h / 2;
+          drawText(c, fonts, t.substr(0, cut), it.x, it.y, it.w, half, 0.85f, false, toneColor(p, it.tone), Align::Center);
+          drawText(c, fonts, t.substr(cut + 1), it.x, it.y + half, it.w, it.h - half, 0.85f, false, toneColor(p, it.tone),
+                   Align::Center);
+          break;
+        }
+      }
       drawText(c, fonts, it.label, it.x, it.y, it.w, it.h, 0.85f, false, toneColor(p, it.tone), Align::Center);
       break;
     case ItemKind::Corner:

@@ -23,7 +23,7 @@ struct Screen {
   bool round;
 };
 // The 4.3B and 7", the 4", the Knob and T-Encoder, the PaperS3.
-static const Screen SCREENS[] = {{800, 480, false}, {480, 480, false}, {360, 360, true}, {960, 540, false}};
+static const Screen SCREENS[] = {{800, 480, false}, {480, 480, false}, {360, 360, true}, {390, 390, true}, {960, 540, false}};
 
 static Status fullStatus() {
   Status s;
@@ -66,6 +66,21 @@ static void checkLayout(const std::vector<Item>& items, const Screen& sc) {
       TEST_ASSERT_TRUE_MESSAGE(apart, (p.label + " / " + q.label).c_str());
     }
     TEST_ASSERT_EQUAL_PTR(&p, itemAt(items, p.x + p.w / 2, p.y + p.h / 2));
+  }
+}
+
+// On a round screen every corner of every item inside the circle (the
+// main page's own layout, K1).
+static void checkInsideCircle(const std::vector<Item>& items, const Screen& sc) {
+  if (!sc.round) return;
+  const double r = sc.w / 2.0;
+  for (const Item& i : items) {
+    for (int cx : {i.x, i.x + i.w}) {
+      for (int cy : {i.y, i.y + i.h}) {
+        const double dx = cx - r, dy = cy - r;
+        TEST_ASSERT_TRUE_MESSAGE(dx * dx + dy * dy <= r * r, i.label.c_str());
+      }
+    }
   }
 }
 
@@ -115,6 +130,7 @@ void test_main_page_with_a_project() {
   for (const Screen& sc : SCREENS) {
     const auto items = layoutMain(s, sc.w, sc.h, sc.round);
     checkLayout(items, sc);
+    checkInsideCircle(items, sc);
     TEST_ASSERT_NOT_NULL(find(items, HEADLINE));
     TEST_ASSERT_NULL(find(items, NO_PROJECT_LINE));
     const Item* wifi = find(items, "WiFi");
@@ -132,6 +148,23 @@ void test_main_page_with_a_project() {
   }
 }
 
+// A round screen in the worst case - no project, the test interface on, the
+// long version of a build of one's own: everything still inside the circle,
+// the version on two lines.
+void test_main_page_round_worst_case() {
+  Status s = fullStatus();
+  s.hasProject = false;
+  s.firmware = "fw-2026.11.24.1-13-g03f0dc4ca7-dirty";
+  for (const Screen& sc : SCREENS) {
+    if (!sc.round) continue;
+    const auto items = layoutMain(s, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    checkInsideCircle(items, sc);
+    TEST_ASSERT_EQUAL(2, find(items, "Version: fw-2026.11.24.1-13-g03f0dc4ca7-dirty")->lines);
+    TEST_ASSERT_NOT_NULL(find(items, s.deviceName));  // the name alone, the IP is in «WiFi»
+  }
+}
+
 void test_main_page_with_no_project_and_no_wifi() {
   Status s;
   s.deviceName = "waveshare-touch-lcd-4v3b-a1b2c3";
@@ -139,6 +172,7 @@ void test_main_page_with_no_project_and_no_wifi() {
   for (const Screen& sc : SCREENS) {
     const auto items = layoutMain(s, sc.w, sc.h, sc.round);
     checkLayout(items, sc);
+    checkInsideCircle(items, sc);
     TEST_ASSERT_NOT_NULL(find(items, NO_PROJECT_LINE));
     TEST_ASSERT_NULL(find(items, "Close"));  // nothing to go back to
     TEST_ASSERT_NULL(find(items, "Test interface on"));
@@ -453,6 +487,7 @@ int main(int, char**) {
   RUN_TEST(test_mqtt_lines);
   RUN_TEST(test_signal_bars);
   RUN_TEST(test_main_page_with_a_project);
+  RUN_TEST(test_main_page_round_worst_case);
   RUN_TEST(test_main_page_with_no_project_and_no_wifi);
   RUN_TEST(test_frame_band);
   RUN_TEST(test_network_list);
