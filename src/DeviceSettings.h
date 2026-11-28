@@ -68,8 +68,10 @@ static const size_t MAX_IDLE_SCREEN_ID_LENGTH = 64;
 // docs/device-contract.md §6, #70, 2026-10-14). Until then it was open on
 // port 80 in every firmware, without a login: anyone on the van's WiFi
 // could install a project or a firmware, move the board to another broker
-// or tap its screen. It is for HIL, and a person turns it on knowingly - in
-// the setup portal, which needs the device in their hands, or over USB.
+// or tap its screen. It is for HIL, and a person turns it on knowingly -
+// over USB only since 2026-11-27 (designer docs/2026-11-18-device-settings.md
+// decision 15; the setup portal's switch sat behind an AP whose password is
+// in every firmware). Off also from the device settings' main page.
 bool testInterfaceOn();
 String testInterfacePassword();
 // Off clears the password too. On needs one of MIN..MAX characters.
