@@ -1112,7 +1112,10 @@ static deviceui::Status settingsStatus()
   st.deviceName = mqttClient.getClientId().c_str();
   st.firmware = FIRMWARE_BUILD;
   st.hasProject = projectLoader.isLoaded();
-  st.testInterfaceOn = DeviceSettings::testInterfaceOn();
+  // Running, not stored: the same while the board runs (it switches with a
+  // restart), and no NVS read twice a second - on an erased chip each one
+  // logged «nvs_open failed: NOT_FOUND» (2026-11-28).
+  st.testInterfaceOn = testInterface.isRunning();
   if (wifiBegunMs == 0)
   {
     st.wifi = deviceui::WifiState::NotSetUp;
