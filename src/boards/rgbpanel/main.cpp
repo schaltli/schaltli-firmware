@@ -105,6 +105,7 @@
 #include "../../project/Keyboard.h"
 #include "../../project/TimePicker.h"
 #include "../../settings/DeviceUi.h"
+#include "../../settings/HardwareLine.h"
 #include "../../settings/PanelPainter.h"
 #include "../../settings/TestPattern.h"
 #include "../../DeviceSettings.h"
@@ -1091,11 +1092,16 @@ static void applyTopicValue(const String &topic, const String &payload)
 // --- The device settings (designer docs/2026-11-18-device-settings.md)
 
 // What the settings show of the device right now.
+// The main page's hardware line, made once at boot when the touch
+// controller has answered (settings/HardwareLine.h, #86).
+static std::string hardwareText;
+
 static deviceui::Status settingsStatus()
 {
   deviceui::Status st;
   st.deviceName = mqttClient.getClientId().c_str();
   st.firmware = FIRMWARE_BUILD;
+  st.hardware = hardwareText;
   st.hasProject = projectLoader.isLoaded();
   // Running, not stored: the same while the board runs (it switches with a
   // restart), and no NVS read twice a second - on an erased chip each one
@@ -2351,10 +2357,26 @@ void setup()
   panel.fill(0x0000);
 
   if (!EXPANDER_BEFORE_PANEL) startExpander();
+  hardwareText = hardwareLine();
   if (!touch.begin(expander, TP_INT))
+  {
     Serial.println(BOARD_LOG "GT911 not found on 0x5D or 0x14");
+    hardwareText += ", no touch";
+  }
   else
+  {
     Serial.printf(BOARD_LOG "GT911 at 0x%02X\n", touch.address());
+    char id[5] = {0};
+    uint16_t fw = 0;
+    uint8_t cfg = 0;
+    if (touch.readProductId(id) && touch.readVersions(fw, cfg))
+    {
+      char buf[48];
+      snprintf(buf, sizeof buf, ", touch GT%s fw %04X cfg %u", id, fw, (unsigned)cfg);
+      hardwareText += buf;
+    }
+  }
+  Serial.printf(BOARD_LOG "hardware: %s\n", hardwareText.c_str());
 
   setupRenderStack();
   // After the project is loaded: the idle screen is held as an id and has

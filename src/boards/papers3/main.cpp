@@ -50,6 +50,7 @@
 #include "../../project/PinchDetector.h"
 #include "../../project/DdfFontStore.h"
 #include "../../settings/DeviceUi.h"
+#include "../../settings/HardwareLine.h"
 #include "../../settings/PanelPainter.h"
 #include "../../settings/TestPattern.h"
 
@@ -1214,6 +1215,8 @@ static deviceui::Status settingsStatus()
   deviceui::Status st;
   st.deviceName = mqttClient.getClientId().c_str();
   st.firmware = FIRMWARE_BUILD;
+  static const std::string hardware = hardwareLine();  // settings/HardwareLine.h, #86
+  st.hardware = hardware;
   st.hasProject = projectLoader.isLoaded();
   st.testInterfaceOn = testInterface.isRunning();
   if (wifiBegunMs == 0)

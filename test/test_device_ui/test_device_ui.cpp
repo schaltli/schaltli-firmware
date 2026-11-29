@@ -26,10 +26,14 @@ struct Screen {
 // The 4.3B and 7", the 4", the Knob and T-Encoder, the PaperS3.
 static const Screen SCREENS[] = {{800, 480, false}, {480, 480, false}, {360, 360, true}, {390, 390, true}, {960, 540, false}};
 
+// The longest a board writes: an RGB board with its touch controller (#86).
+static const char* const HARDWARE = "ESP32-S3 v0.2, 16 MB flash, 8 MB PSRAM, touch GT911 fw 1060 cfg 65";
+
 static Status fullStatus() {
   Status s;
   s.deviceName = "waveshare-touch-lcd-4v3b-a1b2c3";
   s.firmware = "fw-2026.11.27.1";
+  s.hardware = HARDWARE;
   s.hasProject = true;
   s.wifi = WifiState::Up;
   s.ssid = "Camper";
@@ -146,6 +150,7 @@ void test_main_page_with_a_project() {
     TEST_ASSERT_TRUE(find(items, "Test interface on")->action == Action::TestInterfaceOff);
     TEST_ASSERT_TRUE(find(items, "Test interface on")->tone == Tone::Alarm);
     TEST_ASSERT_NOT_NULL(find(items, "Version: fw-2026.11.27.1"));
+    TEST_ASSERT_NOT_NULL(find(items, HARDWARE));
   }
 }
 
@@ -163,6 +168,7 @@ void test_main_page_round_worst_case() {
     checkInsideCircle(items, sc);
     TEST_ASSERT_EQUAL(2, find(items, "Version: fw-2026.11.24.1-13-g03f0dc4ca7-dirty")->lines);
     TEST_ASSERT_NOT_NULL(find(items, s.deviceName));  // the name alone, the IP is in «WiFi»
+    TEST_ASSERT_NOT_NULL(find(items, HARDWARE));
   }
 }
 

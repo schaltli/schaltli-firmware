@@ -28,6 +28,11 @@ enum class MqttState { NotSetUp, Connecting, Up, Unreachable };
 struct Status {
   std::string deviceName;  // the MQTT client id the designer shows
   std::string firmware;    // FIRMWARE_BUILD
+  // What the board is made of, as far as it can tell: the chip and its
+  // revision, flash and PSRAM, and the touch controller where its driver
+  // can read it. On the main page so a report from the field can carry it
+  // in a photo (#86: a 4.3B fault never seen on the bench's).
+  std::string hardware;
   bool hasProject = false;
   WifiState wifi = WifiState::NotSetUp;
   std::string ssid;  // the stored network, also while it does not answer

@@ -207,7 +207,9 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
     const int half = std::max(u, chordHalf(d, y - oy, y - oy + h) - margin);
     return make(kind, action, 0, ox + d / 2 - half, y, 2 * half, h, label);
   };
-  int y = oy + d * 12 / 100;
+  // Higher up when the hardware line takes a row (#86): at 12 % the worst
+  // case pushed «Restart» out of the circle.
+  int y = oy + d * (s.hardware.empty() ? 12 : 9) / 100;
   out.push_back(across(ItemKind::Title, Action::None, y, u * 3 / 2, HEADLINE));
   y += u * 3 / 2;
   if (!s.hasProject) {
@@ -227,7 +229,17 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
   version.tone = Tone::Muted;
   version.lines = versionLines;
   out.push_back(version);
-  y += versionLines * u * 4 / 5 + u / 4;
+  y += versionLines * u * 4 / 5;
+  if (!s.hardware.empty()) {
+    // One small line, the face shrinking until it fits: it is for a photo
+    // of a fault, not to read, and two lines pushed «Restart» out of the
+    // circle in the worst case.
+    Item hw = across(ItemKind::Text, Action::None, y, u * 3 / 5, s.hardware);
+    hw.tone = Tone::Muted;
+    out.push_back(hw);
+    y += u * 3 / 5;
+  }
+  y += u / 4;
 
   if (s.testInterfaceOn) {
     Item ti = across(ItemKind::Entry, Action::TestInterfaceOff, y, entryH, "Test interface on");
@@ -293,7 +305,15 @@ std::vector<Item> layoutMain(const Status& s, int width, int height, bool round)
   Item name = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u, who);
   name.tone = Tone::Muted;
   out.push_back(name);
-  y += u + u / 2;
+  y += u;
+  if (!s.hardware.empty()) {
+    // Smaller than the name: it is for a photo of a fault, not to read.
+    Item hw = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u * 2 / 3, s.hardware);
+    hw.tone = Tone::Muted;
+    out.push_back(hw);
+    y += u * 2 / 3;
+  }
+  y += u / 2;
 
   if (s.testInterfaceOn) {
     Item ti = make(ItemKind::Entry, Action::TestInterfaceOff, 0, a.x, y, a.w, u, "Test interface on");

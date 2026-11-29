@@ -88,6 +88,17 @@ public:
     return true;
   }
 
+  // The controller's firmware version (0x8144, little-endian) and the
+  // version of the configuration the panel's maker wrote into it (0x8047):
+  // both differ between batches of a board (#86, the hardware line).
+  bool readVersions(uint16_t &firmware, uint8_t &config)
+  {
+    uint8_t fw[2] = {0};
+    if (!readRegister(0x8144, fw, 2) || !readRegister(0x8047, &config, 1)) return false;
+    firmware = (uint16_t)(fw[0] | (fw[1] << 8));
+    return true;
+  }
+
   // Three answers, not two, and the difference is the whole gesture layer.
   //
   // The controller reports at its own pace. Between reports the data-ready
