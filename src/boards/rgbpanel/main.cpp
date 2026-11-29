@@ -106,6 +106,7 @@
 #include "../../project/TimePicker.h"
 #include "../../settings/DeviceUi.h"
 #include "../../settings/HardwareLine.h"
+#include "../../settings/RestartLog.h"
 #include "../../settings/PanelPainter.h"
 #include "../../settings/TestPattern.h"
 #include "../../DeviceSettings.h"
@@ -978,6 +979,7 @@ RTC_NOINIT_ATTR uint32_t lateWifiMagic;
 RTC_NOINIT_ATTR uint32_t lateWifiSeconds;
 static uint32_t lateWifiBootSeconds = 0;  // what this boot was asked for, for the report
 static uint32_t restartAtMs = 0;          // nonzero: restart once the response is out
+static uint32_t panicAtMs = 0;            // nonzero: ?set=crash=panic, once the response is out
 static WiFiSupervisor wifi;
 static TaskLoad taskLoad;  // ?set=tasks=1
 // Set while "WLAN nicht erreichbar" is on the panel, so the project comes
@@ -1102,6 +1104,7 @@ static deviceui::Status settingsStatus()
   st.deviceName = mqttClient.getClientId().c_str();
   st.firmware = FIRMWARE_BUILD;
   st.hardware = hardwareText;
+  st.restarts = RestartLog::line();
   st.hasProject = projectLoader.isLoaded();
   // Running, not stored: the same while the board runs (it switches with a
   // restart), and no NVS read twice a second - on an erased chip each one
@@ -1797,6 +1800,14 @@ static void setupNetworking()
     if (setArg == "charts") return chartFeed.describe();
     // ?set=coredump: where the last panic happened (BootReport::coreDump).
     if (setArg == "coredump") return BootReport::coreDump();
+    // ?set=crash=panic: a panic on purpose, core dump and restart included,
+    // for hil/waveshare4v3b/restart-counts.js - the crash count and the last
+    // crash's address on the settings' main page (RestartLog.h, #86).
+    if (setArg == "crash=panic")
+    {
+      panicAtMs = millis() + 500;
+      return String("panicking in 0.5 s\n");
+    }
     // ?set=extmem=<bytes>: from what size a malloc goes to PSRAM, from now on
     // (setup() sets it at boot) - to weigh a render's speed against it.
     if (setArg.startsWith("extmem="))
@@ -1891,6 +1902,7 @@ static void setupNetworking()
     out += "firmware " + ESP.getSketchMD5() + ", " + String(ESP.getSketchSize() / 1024) +
            " KB, built " + String(__DATE__) + " " + String(__TIME__) + "\n";
     out += BootReport::line();
+    out += String(RestartLog::line().c_str()) + "\n";  // settings/RestartLog.h, #86
     out += FirmwareImage::debugLine();
     out += panel.report();
     out += "  last tap: " + lastTap + "\n";
@@ -2327,6 +2339,7 @@ void setup()
   // or DMA memory ask for it by its caps and are not affected.
   heap_caps_malloc_extmem_enable(256);
   Serial.begin(115200);
+  RestartLog::record();  // settings/RestartLog.h, #86
   // Writes wait for a reader for 1 ms at most. The USB serial counts as
   // connected once a host has read from it or written to it - hil-on, hil?,
   // a monitor - and from then on every print with nobody reading waited up
@@ -4033,6 +4046,7 @@ void loop()
   loopLastUs = loopNowUs;
   turnValuesUs = turnEnergyUs = turnCameraUs = 0;
   if (restartAtMs && millis() >= restartAtMs) ESP.restart();
+  if (panicAtMs && millis() >= panicAtMs) abort();
   // The USB lines first, before any branch below returns: a finger held
   // over USB is lifted from here, and most branches return while a finger
   // is down (TestInterfaceSwitch.h).

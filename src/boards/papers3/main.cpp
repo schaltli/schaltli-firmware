@@ -51,6 +51,7 @@
 #include "../../project/DdfFontStore.h"
 #include "../../settings/DeviceUi.h"
 #include "../../settings/HardwareLine.h"
+#include "../../settings/RestartLog.h"
 #include "../../settings/PanelPainter.h"
 #include "../../settings/TestPattern.h"
 
@@ -1217,6 +1218,7 @@ static deviceui::Status settingsStatus()
   st.firmware = FIRMWARE_BUILD;
   static const std::string hardware = hardwareLine();  // settings/HardwareLine.h, #86
   st.hardware = hardware;
+  st.restarts = RestartLog::line();
   st.hasProject = projectLoader.isLoaded();
   st.testInterfaceOn = testInterface.isRunning();
   if (wifiBegunMs == 0)
@@ -1921,6 +1923,7 @@ static void setupNetworking()
     out += "firmware " + ESP.getSketchMD5() + ", built " + String(__DATE__) + " " +
            String(__TIME__) + "\n";
     out += BootReport::line();
+    out += String(RestartLog::line().c_str()) + "\n";  // settings/RestartLog.h, #86
     out += FirmwareImage::debugLine();
     // The refresh state, because decision 11 asks for this to be checked by
     // hand and no automated test can see it: the snapshot comes from the
@@ -2027,6 +2030,7 @@ static void setupNetworking()
 void setup()
 {
   Serial.begin(115200);
+  RestartLog::record();  // settings/RestartLog.h, #86
   // Writes wait for a reader for 1 ms at most. The USB serial counts as
   // connected once a host has read from it or written to it - hil-on, hil?,
   // a monitor - and from then on every print with nobody reading waited up

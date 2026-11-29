@@ -68,6 +68,7 @@
 #include "WiFiSupervisor.h"
 #include "settings/DeviceUi.h"
 #include "settings/HardwareLine.h"
+#include "settings/RestartLog.h"
 #include "settings/PanelPainter.h"
 #include "settings/TestPattern.h"
 
@@ -2444,6 +2445,7 @@ static String buildDebugJson() {
   // read them to tell an update that landed from one that did not.
   out += ",\"firmwareMd5\":\"" + ESP.getSketchMD5() + "\"";
   out += ",\"lastReset\":\"" + String(BootReport::resetReason()) + "\"";
+  out += ",\"restarts\":\"" + String(RestartLog::line().c_str()) + "\"";  // settings/RestartLog.h, #86
   {
     const esp_partition_t *runningSlot = esp_ota_get_running_partition();
     out += ",\"runningFrom\":\"" + String(runningSlot ? runningSlot->label : "?") + "\"";
@@ -3473,6 +3475,7 @@ static deviceui::Status settingsStatus() {
   st.firmware = FIRMWARE_BUILD;
   static const std::string hardware = hardwareLine();  // settings/HardwareLine.h, #86
   st.hardware = hardware;
+  st.restarts = RestartLog::line();
   st.hasProject = projectLoader.isLoaded();
   // Running, not stored: no NVS read twice a second (as on the rgbpanel boards).
   st.testInterfaceOn = testInterface.isRunning();
@@ -4238,6 +4241,7 @@ static void setupWiFi() {
 
 void setup() {
   Serial.begin(115200);
+  RestartLog::record();  // settings/RestartLog.h, #86
   // Writes wait for a reader for 1 ms at most. The USB serial counts as
   // connected once a host has read from it or written to it - hil-on, hil?,
   // a monitor - and from then on every print with nobody reading waited up

@@ -33,6 +33,9 @@ struct Status {
   // can read it. On the main page so a report from the field can carry it
   // in a photo (#86: a 4.3B fault never seen on the bench's).
   std::string hardware;
+  // Starts from power, crashes and brownouts, and where the last crash was
+  // (settings/RestartLog.h): under the hardware line, for the same photo.
+  std::string restarts;
   bool hasProject = false;
   WifiState wifi = WifiState::NotSetUp;
   std::string ssid;  // the stored network, also while it does not answer

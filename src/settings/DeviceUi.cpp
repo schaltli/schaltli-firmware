@@ -207,9 +207,10 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
     const int half = std::max(u, chordHalf(d, y - oy, y - oy + h) - margin);
     return make(kind, action, 0, ox + d / 2 - half, y, 2 * half, h, label);
   };
-  // Higher up when the hardware line takes a row (#86): at 12 % the worst
-  // case pushed «Restart» out of the circle.
-  int y = oy + d * (s.hardware.empty() ? 12 : 9) / 100;
+  // Higher up for each small line below the version (#86): at 12 % the
+  // worst case pushed «Restart» out of the circle.
+  const int small = (s.hardware.empty() ? 0 : 1) + (s.restarts.empty() ? 0 : 1);
+  int y = oy + d * (12 - 3 * small) / 100;
   out.push_back(across(ItemKind::Title, Action::None, y, u * 3 / 2, HEADLINE));
   y += u * 3 / 2;
   if (!s.hasProject) {
@@ -230,13 +231,14 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
   version.lines = versionLines;
   out.push_back(version);
   y += versionLines * u * 4 / 5;
-  if (!s.hardware.empty()) {
-    // One small line, the face shrinking until it fits: it is for a photo
-    // of a fault, not to read, and two lines pushed «Restart» out of the
-    // circle in the worst case.
-    Item hw = across(ItemKind::Text, Action::None, y, u * 3 / 5, s.hardware);
-    hw.tone = Tone::Muted;
-    out.push_back(hw);
+  // The hardware and the restarts: one small line each, the face shrinking
+  // until it fits - they are for a photo of a fault, not to read, and two
+  // lines each pushed «Restart» out of the circle in the worst case.
+  for (const std::string* line : {&s.hardware, &s.restarts}) {
+    if (line->empty()) continue;
+    Item it = across(ItemKind::Text, Action::None, y, u * 3 / 5, *line);
+    it.tone = Tone::Muted;
+    out.push_back(it);
     y += u * 3 / 5;
   }
   y += u / 4;
@@ -306,11 +308,13 @@ std::vector<Item> layoutMain(const Status& s, int width, int height, bool round)
   name.tone = Tone::Muted;
   out.push_back(name);
   y += u;
-  if (!s.hardware.empty()) {
-    // Smaller than the name: it is for a photo of a fault, not to read.
-    Item hw = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u * 2 / 3, s.hardware);
-    hw.tone = Tone::Muted;
-    out.push_back(hw);
+  // The hardware and the restarts, smaller than the name: for a photo of a
+  // fault, not to read.
+  for (const std::string* line : {&s.hardware, &s.restarts}) {
+    if (line->empty()) continue;
+    Item it = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u * 2 / 3, *line);
+    it.tone = Tone::Muted;
+    out.push_back(it);
     y += u * 2 / 3;
   }
   y += u / 2;
