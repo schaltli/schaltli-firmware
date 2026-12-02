@@ -6,7 +6,7 @@
 //
 // The rules are the designer's lib/device-name.ts and the app's
 // DeviceName.kt, word for word, each tested against the same table of
-// cases: 1 to 63 characters of a-z, 0-9 and '-', no '-' at either end, not
+// cases: 1 to 31 characters of a-z, 0-9 and '-', no '-' at either end, not
 // "all" (reserved for schaltli/cmnd/device/all). A name that breaks them is
 // refused with its reason, never rewritten: «Küche» does not quietly become
 // «kche».
@@ -17,7 +17,10 @@
 
 namespace devicename {
 
-constexpr size_t MAX_LENGTH = 63;
+// 31, not DNS's 63: ESP-IDF cuts a DHCP hostname at 31 characters
+// (ESP_NETIF_HOSTNAME_MAX_SIZE 32), and the name, the hostname and the
+// address of the commands are one and the same (the user, 2026-12-02).
+constexpr size_t MAX_LENGTH = 31;
 
 enum class Problem { None, TooLong, BadCharacter, Hyphen, Reserved, Taken };
 
@@ -28,9 +31,11 @@ Problem check(const std::string& name);
 // The line a refusal shows, on the device and in name/result.
 const char* reason(Problem problem);
 
-// The name of a device that was given none: its MQTT client id in lower
-// case. Should a client id ever break the rules, "schaltli-" and its last
-// 12 usable characters.
+// The name of a device that was given none: "schaltli-" and what follows
+// the last '-' of its client id - the MAC in hex, e.g. "schaltli-e4b0c2a8f1d0"
+// (the user, 2026-12-02: the whole client id is longer than a hostname may
+// be). The app's client id ("android-1a2b3c4d") is short already and is its
+// own default.
 std::string defaultFor(const std::string& clientId);
 
 // The name in force: the stored one, or the default when none is stored.

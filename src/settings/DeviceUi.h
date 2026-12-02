@@ -181,7 +181,7 @@ const keyboard::Key* keyOf(const keyboard::State& state, int index, int width, i
 // --- The device's name (designer docs/2026-12-02-device-name-and-commands.md)
 
 // What the name's keyboard opens with: the current name, small letters, at
-// most 63 characters (the rules themselves are settings/DeviceName.h's).
+// most 31 characters (the rules themselves are settings/DeviceName.h's).
 keyboard::State editName(const std::string& name, keyboard::Layout layout);
 // The keyboard page «Device name»; with `refusal` (a devicename::reason) the
 // title says why the last OK did not take, in the alarm tone.

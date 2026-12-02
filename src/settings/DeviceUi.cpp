@@ -586,7 +586,7 @@ keyboard::State editName(const std::string& name, keyboard::Layout layout) {
   st.layout = layout;
   st.layer = keyboard::Layer::Lower;
   st.text = name;
-  st.bounds = textfield::bounds(0, 63);
+  st.bounds = textfield::bounds(0, 31);  // devicename::MAX_LENGTH, a hostname's at most
   return st;
 }
 

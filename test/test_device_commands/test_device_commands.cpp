@@ -61,7 +61,7 @@ static void test_peer_without_a_name_counts_with_its_default() {
   PeerNames peers("own");
   peers.status("Waveshare-Knob-1v8-CCC", true);
   peers.hello("Waveshare-Knob-1v8-CCC", "");
-  TEST_ASSERT_TRUE(peers.taken("waveshare-knob-1v8-ccc"));
+  TEST_ASSERT_TRUE(peers.taken("schaltli-ccc"));
 }
 
 static void test_own_client_id_is_never_a_peer() {

@@ -1,4 +1,5 @@
 #include "TestInterfaceSwitch.h"
+#include "WiFiSupervisor.h"
 #include "DeviceSettings.h"
 #include <WiFi.h>
 #include <esp_heap_caps.h>
@@ -165,12 +166,14 @@ void TestInterfaceSwitch::run(const String &line)
   }
   if (line == "hil-diag")
   {
-    Serial.printf("[hil] diag uptime %lu ms, wifi status %d rssi %d ip %s, internal free %u largest %u min %u, psram free %u, tasks %u%s%s\n",
+    Serial.printf("[hil] diag uptime %lu ms, wifi status %d rssi %d ip %s, internal free %u largest %u min %u, psram free %u, tasks %u, hostname %s%s%s\n",
                   (unsigned long)millis(), (int)WiFi.status(), (int)WiFi.RSSI(), WiFi.localIP().toString().c_str(),
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                   (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)uxTaskGetNumberOfTasks(),
+                  // What DHCP is sent (designer docs/2026-12-02-device-name-and-commands.md).
+                  WiFiSupervisor::currentHostname().c_str(),
                   diag_ ? ", " : "", diag_ ? diag_().c_str() : "");
     return;
   }

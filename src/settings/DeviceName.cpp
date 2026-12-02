@@ -16,7 +16,7 @@ Problem check(const std::string& name) {
 
 const char* reason(Problem problem) {
   switch (problem) {
-    case Problem::TooLong: return "At most 63 characters";
+    case Problem::TooLong: return "At most 31 characters";
     case Problem::BadCharacter: return "Only a-z, 0-9 and -";
     case Problem::Hyphen: return "Not at the start or end: -";
     case Problem::Reserved: return "\"all\" is reserved";
@@ -29,9 +29,11 @@ const char* reason(Problem problem) {
 std::string defaultFor(const std::string& clientId) {
   std::string lower;
   for (char c : clientId) lower += (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c;
-  if (!lower.empty() && check(lower) == Problem::None) return lower;
+  if (lower.rfind("android-", 0) == 0 && check(lower) == Problem::None) return lower;
+  const size_t dash = lower.rfind('-');
+  const std::string tail = dash == std::string::npos ? lower : lower.substr(dash + 1);
   std::string usable;
-  for (char c : lower)
+  for (char c : tail)
     if (allowed(c) && c != '-') usable += c;
   if (usable.size() > 12) usable = usable.substr(usable.size() - 12);
   return usable.empty() ? "schaltli" : "schaltli-" + usable;

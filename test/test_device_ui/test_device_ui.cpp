@@ -582,7 +582,7 @@ void test_name_on_the_main_page_opens_its_keyboard() {
 void test_a_name_another_device_carries() {
   for (const Screen& sc : SCREENS) {
     Status s = fullStatus();
-    s.deviceName = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    s.deviceName = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     s.nameTaken = true;
     const std::vector<Item> items = layoutMain(s, sc.w, sc.h, sc.round);
     checkLayout(items, sc);
@@ -603,7 +603,7 @@ void test_a_name_another_device_carries() {
 void test_name_keyboard_page() {
   keyboard::State st = editName("kueche", keyboard::Layout::DeCH);
   TEST_ASSERT_EQUAL_STRING("kueche", st.text.c_str());
-  TEST_ASSERT_EQUAL_UINT(63, st.bounds.maxLength);
+  TEST_ASSERT_EQUAL_UINT(31, st.bounds.maxLength);
   for (const Screen& sc : SCREENS) {
     std::vector<Item> items = layoutName(st, "", sc.w, sc.h, sc.round);
     const Item* title = find(items, NAME_TITLE);
