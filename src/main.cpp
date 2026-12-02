@@ -2567,6 +2567,9 @@ static String buildDebugJson() {
   out += ",\"setupHoldArmed\":" + String(setupHoldCountdownShown ? "true" : "false");
   out += ",\"setupHoldMs\":" + String(touchDown ? (millis() - touchStartMs) : 0);
   out += ",\"displayOffAfterSeconds\":" + String(displayOffAfterMs / 1000);
+  // The name and whether another device online carries it (designer
+  // docs/2026-12-02-device-name-and-commands.md), for hil/device-name.js.
+  out += ",\"deviceName\":\"" + naming.name() + "\",\"nameTaken\":" + String(naming.duplicate() ? "true" : "false");
   out += ",\"displayIsOff\":" + String(displayIsOff ? "true" : "false");
   // Both the stored id and what it resolves to right now: a setting that
   // saved fine but names a screen this project does not have looks exactly
