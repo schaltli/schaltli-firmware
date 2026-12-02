@@ -87,10 +87,17 @@ class DeviceNameService {
     name_ = next;
     client_.unsubscribe(DeviceProtocol::commandTopic(old));
     client_.subscribe(DeviceProtocol::commandTopic(name_));
-    if (hasLight_ && client_.isConnected())
+    if (hasLight_)
     {
-      protocol_.publishDisplayState(old, "");
-      publishState();
+      // Emptied now and once more on the next connect: the new hostname
+      // takes the link down right after this, and what was still on its
+      // way can be lost with it (the knob, test:all 2026-12-03).
+      staleState_ = old;
+      if (client_.isConnected())
+      {
+        protocol_.publishDisplayState(old, "");
+        publishState();
+      }
     }
     Serial.printf("[name] \"%s\" -> \"%s\"\n", old.c_str(), name_.c_str());
     if (client_.isConnected() && hooks_.publishHello) hooks_.publishHello();
@@ -156,7 +163,14 @@ class DeviceNameService {
   }
 
   // From the board's connected callback: the state, retained.
-  void onConnected() { publishState(); }
+  // The old name's state emptied again after a rename (see rename()), only
+  // on the first connect after it: later the name may be another device's.
+  void onConnected()
+  {
+    if (!staleState_.isEmpty() && staleState_ != name_ && hasLight_) protocol_.publishDisplayState(staleState_, "");
+    staleState_ = "";
+    publishState();
+  }
 
  private:
   MqttClient &client_;
@@ -166,6 +180,7 @@ class DeviceNameService {
   devicecommands::PeerNames peers_;
   Hooks hooks_;
   String name_;
+  String staleState_;  // the name before a rename, its state to empty
   bool lit_ = true;
   int level_ = 100;
 
