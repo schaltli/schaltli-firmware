@@ -562,6 +562,61 @@ void test_focus() {
   TEST_ASSERT_EQUAL(keyCount, steps);
 }
 
+
+// --- The device's name (designer docs/2026-12-02-device-name-and-commands.md)
+
+void test_name_on_the_main_page_opens_its_keyboard() {
+  for (const Screen& sc : SCREENS) {
+    Status s = fullStatus();
+    const std::vector<Item> items = layoutMain(s, sc.w, sc.h, sc.round);
+    const Item* name = nullptr;
+    for (const Item& i : items)
+      if (i.action == Action::EditName) name = &i;
+    TEST_ASSERT_NOT_NULL(name);
+    TEST_ASSERT_TRUE(name->label.find(s.deviceName) == 0);
+    TEST_ASSERT_TRUE(name->tone == Tone::Muted);
+    TEST_ASSERT_NULL(find(items, NAME_TAKEN_LINE));
+  }
+}
+
+void test_a_name_another_device_carries() {
+  for (const Screen& sc : SCREENS) {
+    Status s = fullStatus();
+    s.deviceName = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    s.nameTaken = true;
+    const std::vector<Item> items = layoutMain(s, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    checkInsideCircle(items, sc);
+    const Item* name = nullptr;
+    for (const Item& i : items)
+      if (i.action == Action::EditName) name = &i;
+    TEST_ASSERT_NOT_NULL(name);
+    TEST_ASSERT_TRUE(name->tone == Tone::Alarm);
+    bool said = name->label.find(NAME_TAKEN_LINE) != std::string::npos;
+    for (const Item& i : items)
+      if (i.label == NAME_TAKEN_LINE && i.tone == Tone::Alarm) said = true;
+    TEST_ASSERT_TRUE(said);
+    TEST_ASSERT_NOT_NULL(find(items, "Restart"));
+  }
+}
+
+void test_name_keyboard_page() {
+  keyboard::State st = editName("kueche", keyboard::Layout::DeCH);
+  TEST_ASSERT_EQUAL_STRING("kueche", st.text.c_str());
+  TEST_ASSERT_EQUAL_UINT(63, st.bounds.maxLength);
+  for (const Screen& sc : SCREENS) {
+    std::vector<Item> items = layoutName(st, "", sc.w, sc.h, sc.round);
+    const Item* title = find(items, NAME_TITLE);
+    TEST_ASSERT_NOT_NULL(title);
+    TEST_ASSERT_TRUE(title->tone != Tone::Alarm);
+    items = layoutName(st, "Only a-z, 0-9 and -", sc.w, sc.h, sc.round);
+    title = find(items, "Only a-z, 0-9 and -");
+    TEST_ASSERT_NOT_NULL(title);
+    TEST_ASSERT_TRUE(title->tone == Tone::Alarm);
+  }
+  TEST_ASSERT_EQUAL_STRING("name", pageName(Page::Name));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_wifi_lines);
@@ -584,5 +639,8 @@ int main(int, char**) {
   RUN_TEST(test_test_pattern_layout);
   RUN_TEST(test_describe);
   RUN_TEST(test_focus);
+  RUN_TEST(test_name_on_the_main_page_opens_its_keyboard);
+  RUN_TEST(test_a_name_another_device_carries);
+  RUN_TEST(test_name_keyboard_page);
   return UNITY_END();
 }

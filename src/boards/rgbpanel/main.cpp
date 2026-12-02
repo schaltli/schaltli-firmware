@@ -85,6 +85,7 @@
 #include "../../DeviceRequests.h"
 #include "../../TestInterfaceSwitch.h"
 #include "../../WiFiSupervisor.h"
+#include "../../DeviceNameService.h"
 #include "../../BootReport.h"
 #include "../../FirmwareImage.h"
 #include "../../FirmwareUpdater.h"
@@ -362,6 +363,9 @@ static bool measuringPattern = false;
 // Puts the panel under a measuring pattern, lit. The loop reads no touch
 // while one is up, so a panel that had gone dark before could not be woken
 // - a black screen to hold a ruler against (the 4", 2026-10-31).
+// Lights the panel at the level a dim command set and says so (below).
+static void panelLitAgain();
+
 static void holdMeasuringPattern()
 {
   measuringPattern = true;
@@ -369,7 +373,7 @@ static void holdMeasuringPattern()
   if (displayIsOff)
   {
     displayIsOff = false;
-    expander.setBacklight(true);
+    panelLitAgain();
   }
 }
 
@@ -433,6 +437,24 @@ static bool pendingDeploy = false;
 static String pendingDeployPayload;
 static TestInterfaceServer testInterface;
 static DeviceProtocol protocol(mqttClient);
+// The device's name and the commands to it (designer
+// docs/2026-12-02-device-name-and-commands.md): the 4"'s backlight dims,
+// the 4.3B's and the 7"'s is a line.
+static DeviceNameService naming(mqttClient, protocol, true, expander.canDim());
+// A rename takes the link down for the new hostname - half a second after
+// name/result and hello have left.
+static String pendingHostname;
+static uint32_t pendingHostnameAtMs = 0;
+// The name's keyboard page, and why its last OK did not take.
+static keyboard::State nameKeys;
+static std::string nameRefusal;
+static void publishHelloNow();
+
+static void panelLitAgain()
+{
+  expander.setBrightness(naming.level());
+  naming.displayChanged(true);
+}
 // ddf/get and recovery/get, answered over the broker (DeviceRequests.h).
 static DeviceRequests deviceRequests(mqttClient);
 // hil-on <password> / hil-off over USB (TestInterfaceSwitch.h).
@@ -785,7 +807,9 @@ static void wakeDisplay()
   lastHumanInputMs = millis();
   if (!displayIsOff) return;
   displayIsOff = false;
-  expander.setBacklight(true);
+  // At the level a dim command set, full until one did.
+  expander.setBrightness(naming.level());
+  naming.displayChanged(true);
   // Repainted before the backlight can reveal a stale frame: the panel
   // keeps whatever it last received, and that is the screen from before it
   // went dark, which may be minutes old.
@@ -798,6 +822,7 @@ static void blankDisplay(const char *reason)
   if (displayIsOff) return;
   displayIsOff = true;
   expander.setBacklight(false);
+  naming.displayChanged(false);
   Serial.printf("[display] off (%s)\n", reason);
   // Dark, every guarded control locks (E2); waking repaints.
   guards.clear();
@@ -1101,7 +1126,8 @@ static std::string hardwareText;
 static deviceui::Status settingsStatus()
 {
   deviceui::Status st;
-  st.deviceName = mqttClient.getClientId().c_str();
+  st.deviceName = naming.name().c_str();
+  st.nameTaken = naming.duplicate();
   st.firmware = FIRMWARE_BUILD;
   st.hardware = hardwareText;
   st.restarts = RestartLog::line();
@@ -1170,6 +1196,8 @@ static std::vector<deviceui::Item> settingsLayout()
     return deviceui::layoutDisplay(displayForm, PANEL_W, PANEL_H, false);
   case deviceui::Page::Pin:
     return deviceui::layoutPin(pinPad, millis(), PANEL_W, PANEL_H, false);
+  case deviceui::Page::Name:
+    return deviceui::layoutName(nameKeys, nameRefusal, PANEL_W, PANEL_H, false);
   case deviceui::Page::MqttField:
     return deviceui::layoutKeyboard(mqttKeys, deviceui::fieldName(mqttField), mqttField == deviceui::MqttField::Password,
                                     PANEL_W, PANEL_H, false);
@@ -1511,7 +1539,31 @@ static void settingsAct(const deviceui::Item &item)
   case deviceui::Action::Save:
     if (!mqttTrying && deviceui::canSave(mqttForm)) mqttTry();
     break;
+  case deviceui::Action::EditName:
+    nameKeys = deviceui::editName(naming.name().c_str(), keyboard::Layout::EnUS);
+    keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), nameKeys.layout);
+    nameRefusal.clear();
+    settingsPage = deviceui::Page::Name;
+    drawSettings();
+    break;
   case deviceui::Action::KeyPress:
+    if (settingsPage == deviceui::Page::Name)
+    {
+      const keyboard::Key *key = deviceui::keyOf(nameKeys, item.index, PANEL_W, PANEL_H, false);
+      if (key == nullptr) break;
+      const keyboard::Outcome outcome = keyboard::press(nameKeys, *key);
+      if (outcome == keyboard::Outcome::Cancel) settingsPage = deviceui::Page::Main;
+      if (outcome == keyboard::Outcome::Send)
+      {
+        const devicename::Problem p = naming.rename(nameKeys.text.c_str());
+        nameRefusal = devicename::reason(p);
+        if (p == devicename::Problem::None) settingsPage = deviceui::Page::Main;
+        lastTap = String("settings name: ") +
+                  (p == devicename::Problem::None ? "saved " + naming.name() : String(nameRefusal.c_str()));
+      }
+      drawSettings();
+      break;
+    }
     if (settingsPage == deviceui::Page::MqttField)
     {
       const keyboard::Key *key = deviceui::keyOf(mqttKeys, item.index, PANEL_W, PANEL_H, false);
@@ -1684,6 +1736,9 @@ static void setupNetworking()
     holdBackMs = lateWifiSeconds * 1000UL;
     Serial.printf(BOARD_LOG "WiFi held back %us by ?set=latewifi\n", (unsigned)lateWifiSeconds);
   }
+  // The name goes out with the first DHCP request (designer
+  // docs/2026-12-02-device-name-and-commands.md).
+  wifi.setHostname(DeviceSettings::effectiveDeviceName(mqttClient.getClientId()));
   wifi.begin(creds.ssid, creds.password, holdBackMs);
   wifiBegunMs = millis();
   if (wifiBegunMs == 0) wifiBegunMs = 1;
@@ -1862,6 +1917,8 @@ static void setupNetworking()
              (ps == WIFI_PS_NONE ? "none" : ps == WIFI_PS_MIN_MODEM ? "min modem" : "max modem") +
              " (?set=wifips=none|min)\n";
       out += wifi.report();
+      out += "hostname " + WiFiSupervisor::currentHostname() + ", name " + naming.name() +
+             (naming.duplicate() ? " (another device is named the same)" : "") + "\n";
       if (setArg == "camerastats=reset") cameraResetStats();
       if (setArg.startsWith("cameraperiod=")) cameraFeed.setMinPeriodMs((uint32_t)setArg.substring(13).toInt());
       out += cameraReport() + "\n";
@@ -2279,6 +2336,19 @@ static void setupNetworking()
   // covers every later connection too.
   mqttClient.subscribe(protocol.deviceTopic("deploy"));
   deviceRequests.subscribe();
+  naming.begin({
+      []() { publishHelloNow(); },
+      [](const String &name) {
+        pendingHostname = name;
+        pendingHostnameAtMs = millis() + 500;
+        if (pendingHostnameAtMs == 0) pendingHostnameAtMs = 1;
+        if (settingsOpen && settingsPage == deviceui::Page::Main) drawSettings();
+      },
+      []() { restartAtMs = millis() + 500; },
+      []() { wakeDisplay(); },
+      []() { blankDisplay("command"); },
+      [](int percent) { expander.setBrightness(percent); },
+  });
 
   // Firmware over the air (FirmwareUpdater.h). The screen says what is
   // happening, lit even if it had gone dark, and the project comes back if
@@ -2298,11 +2368,13 @@ static void setupNetworking()
   // answers with the current theme on every connect.
   mqttClient.subscribe(String(TOPIC_PREFIX) + "/state/theme");
   mqttClient.setConnectedCallback([]() {
-    protocol.publishHello();
+    publishHelloNow();
+    naming.onConnected();
     protocol.publishTestInterface(testInterface.isRunning() ? "http://" + WiFi.localIP().toString() : "");
     Serial.println(BOARD_LOG "published hello");
   });
   mqttClient.setCallback([](const String &topic, const String &payload) {
+    if (naming.onMessage(topic, payload)) return;
     if (deviceRequests.onMessage(topic)) return;
     // The charts' history (contract 2.13): held for the shown screen, drawn from loop().
     if (chartFeed.onMessage(topic, payload)) return;
@@ -2326,6 +2398,15 @@ static void setupNetworking()
   mqttClient.connect();
   Serial.printf(BOARD_LOG "mqtt %s:%d as %s\n", creds.mqttHost.c_str(), creds.mqttPort,
                 mqttClient.getClientId().c_str());
+}
+
+// hello with the name and the installed project (designer
+// docs/2026-12-02-device-name-and-commands.md).
+static void publishHelloNow()
+{
+  const bool loaded = projectLoader.isLoaded();
+  protocol.publishHello(naming.name(), loaded, loaded ? projectLoader.getProject().name : String(),
+                        loaded ? projectLoader.getProject().exportedAt : String());
 }
 
 void setup()
@@ -4035,6 +4116,11 @@ static String energyReport()
 
 void loop()
 {
+  if (pendingHostnameAtMs && (int32_t)(millis() - pendingHostnameAtMs) >= 0)
+  {
+    pendingHostnameAtMs = 0;
+    wifi.setHostname(pendingHostname);
+  }
   const uint32_t loopNowUs = micros();
   if (loopLastUs != 0 && loopNowUs - loopLastUs > loopMaxGapUs)
   {

@@ -3,6 +3,7 @@
 #include <Preferences.h>
 
 #include "project/Keyboard.h"
+#include "settings/DeviceName.h"
 
 namespace {
 const char* NS_DEVICE = "device";
@@ -11,6 +12,7 @@ const char* KEY_IDLE_SCREEN = "idleScrId";
 const char* KEY_TEST_ON = "testOn";
 const char* KEY_TEST_PASSWORD = "testPw";
 const char* KEY_KEYBOARD = "keyboard";
+const char* KEY_DEVICE_NAME = "devname";
 }  // namespace
 
 namespace DeviceSettings {
@@ -113,6 +115,32 @@ bool setKeyboardLayout(const String& name) {
 bool adoptBrowserLanguages(const String& languages) {
   if (!keyboardLayout().isEmpty()) return true;
   return setKeyboardLayout(keyboard::layoutName(keyboard::fromBrowserLanguages(languages.c_str())));
+}
+
+String deviceName() {
+  Preferences prefs;
+  if (!prefs.begin(NS_DEVICE, true)) return String();
+  const String value = prefs.getString(KEY_DEVICE_NAME, String());
+  prefs.end();
+  // A value that no longer passes (written by hand, a rule tightened) reads
+  // as none rather than announcing an address the designer would refuse.
+  return devicename::check(value.c_str()) == devicename::Problem::None ? value : String();
+}
+
+bool setDeviceName(const String& name, const String& clientId) {
+  if (devicename::check(name.c_str()) != devicename::Problem::None) return false;
+  const bool isDefault = name.isEmpty() || name == String(devicename::defaultFor(clientId.c_str()).c_str());
+  Preferences prefs;
+  if (!prefs.begin(NS_DEVICE, false)) return false;
+  // As with the idle screen: putString("") does not round-trip, remove it.
+  const bool ok = isDefault ? (prefs.remove(KEY_DEVICE_NAME) || !prefs.isKey(KEY_DEVICE_NAME))
+                            : (prefs.putString(KEY_DEVICE_NAME, name) > 0);
+  prefs.end();
+  return ok;
+}
+
+String effectiveDeviceName(const String& clientId) {
+  return String(devicename::effective(deviceName().c_str(), clientId.c_str()).c_str());
 }
 
 }  // namespace DeviceSettings

@@ -928,7 +928,9 @@
     "clip",
     "guard",
     "instrument-styles",
-    "device-settings"
+    "device-settings",
+    "device-name",
+    "device-commands"
   ],
   "supportsSoftwareButtons": true
 }

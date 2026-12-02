@@ -80,7 +80,29 @@ static void boardEarlyInit() {
 static bool boardPanelBegin() { return gfx->begin(80000000); }
 
 // Lit or dark: the backlight. The panel keeps its frame either way.
-static void boardPanelLit(bool lit) { digitalWrite(LCD_BL, lit ? HIGH : LOW); }
+//
+// Since 2026-12-02 through LEDC rather than a plain level, so it can be lit
+// at levels between (DDF feature `dimming`, designer
+// docs/2026-12-02-device-name-and-commands.md). 20 kHz: above hearing and
+// far above anything a camera or an eye would see flicker at. Attached on
+// first use; until then boardEarlyInit's HIGH holds it full.
+static const bool BOARD_CAN_DIM = true;
+static int boardBacklightLevel = 100;
+static bool boardBacklightPwm = false;
+static void boardBacklightWrite(int percent) {
+  if (!boardBacklightPwm) {
+    ledcAttach(LCD_BL, 20000, 8);
+    boardBacklightPwm = true;
+  }
+  ledcWrite(LCD_BL, (uint32_t)((percent * 255 + 50) / 100));
+}
+static void boardPanelLit(bool lit) { boardBacklightWrite(lit ? boardBacklightLevel : 0); }
+static void boardPanelBrightness(int percent) {
+  if (percent < 1) percent = 1;
+  if (percent > 100) percent = 100;
+  boardBacklightLevel = percent;
+  boardBacklightWrite(percent);
+}
 
 // Matches the official Waveshare demo (cst816.cpp/Touch_Init): no reset pin
 // is ever driven - just switch the chip to normal mode over I2C. Without

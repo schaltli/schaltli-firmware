@@ -45,6 +45,10 @@ struct Status {
   std::string mqttHost;
   int mqttPort = 1883;
   bool testInterfaceOn = false;  // decision 15: a red line while it is on
+  // Another device that is online carries deviceName (designer
+  // docs/2026-12-02-device-name-and-commands.md): the name in the alarm tone
+  // with NAME_TAKEN_LINE.
+  bool nameTaken = false;
 };
 
 // How a line is drawn: the painters map these to their colours.
@@ -58,6 +62,8 @@ struct Line {
 extern const char* const HEADLINE;          // "Schaltli is running"
 extern const char* const NO_PROJECT_LINE;   // what to do with no project
 extern const char* const TEST_PATTERN_HINT; // "Long press to go back"
+extern const char* const NAME_TAKEN_LINE;   // "Another device is named the same"
+extern const char* const NAME_TITLE;        // "Device name"
 
 // The state lines the WiFi and MQTT entries show under their names.
 Line wifiLine(const Status& s);
@@ -68,7 +74,7 @@ int signalBars(int rssi);
 
 // --- Pages, and what lies on them
 
-enum class Page { Main, Wifi, WifiPassword, Mqtt, MqttField, Display, TestPattern, Pin };
+enum class Page { Main, Wifi, WifiPassword, Mqtt, MqttField, Display, TestPattern, Pin, Name };
 
 enum class ItemKind {
   Title,   // a page's heading
@@ -105,6 +111,7 @@ enum class Action {
   PinBackspace,
   PinOk,
   KeyPress,        // index: the key's, in keyboard::layoutKeys' order
+  EditName,        // the device's name on the main page: its keyboard page
 };
 
 struct Item {
@@ -170,6 +177,16 @@ std::vector<Item> layoutKeyboard(const keyboard::State& state, const std::string
                                  int height, bool round);
 // The key a KeyPress item stands for, or nullptr.
 const keyboard::Key* keyOf(const keyboard::State& state, int index, int width, int height, bool round);
+
+// --- The device's name (designer docs/2026-12-02-device-name-and-commands.md)
+
+// What the name's keyboard opens with: the current name, small letters, at
+// most 63 characters (the rules themselves are settings/DeviceName.h's).
+keyboard::State editName(const std::string& name, keyboard::Layout layout);
+// The keyboard page «Device name»; with `refusal` (a devicename::reason) the
+// title says why the last OK did not take, in the alarm tone.
+std::vector<Item> layoutName(const keyboard::State& state, const std::string& refusal, int width, int height,
+                             bool round);
 
 // --- The MQTT page
 

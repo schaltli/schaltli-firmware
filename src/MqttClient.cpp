@@ -110,6 +110,7 @@ bool MqttClient::connect() {
   if (connected) {
     connectCount_++;
     mqttClient_.publish(statusTopic.c_str(), "online", true);
+    if (beforeSubscribeCallback_) beforeSubscribeCallback_();
 
     // Re-subscribe to keys after connection
     if (!subscribedTopics_.empty()) {
@@ -159,23 +160,19 @@ void MqttClient::subscribeToKeys(const std::vector<String>& keys) {
 }
 
 bool MqttClient::unsubscribe(const String& key) {
+  // Forgotten whether or not the broker hears of it: a topic left in the
+  // list would be subscribed again on the next connect (a renamed device's
+  // old command topic, designer docs/2026-12-02-device-name-and-commands.md).
+  for (auto it = subscribedTopics_.begin(); it != subscribedTopics_.end(); ++it) {
+    if (*it == key) {
+      subscribedTopics_.erase(it);
+      break;
+    }
+  }
   if (!isConnected()) {
     return false;
   }
-  
-  bool success = mqttClient_.unsubscribe(key.c_str());
-  
-  if (success) {
-    // Remove from subscribed list
-    for (auto it = subscribedTopics_.begin(); it != subscribedTopics_.end(); ++it) {
-      if (*it == key) {
-        subscribedTopics_.erase(it);
-        break;
-      }
-    }
-  }
-  
-  return success;
+  return mqttClient_.unsubscribe(key.c_str());
 }
 
 bool MqttClient::publishAction(const String& actionName) {

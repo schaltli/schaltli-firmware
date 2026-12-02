@@ -64,6 +64,16 @@ static void boardPanelLit(bool lit) {
   else gfx->displayOff();
 }
 
+// Levels between (DDF feature `dimming`, designer
+// docs/2026-12-02-device-name-and-commands.md): the AMOLED's own
+// brightness register (0x51), kept through display off and on.
+static const bool BOARD_CAN_DIM = true;
+static void boardPanelBrightness(int percent) {
+  if (percent < 1) percent = 1;
+  if (percent > 100) percent = 100;
+  static_cast<Arduino_SH8601 *>(gfx)->setBrightness((uint8_t)((percent * 255 + 50) / 100));
+}
+
 // A reset pulse, then the chip reports on its own; no mode write is needed
 // (the probe read coordinates right after it).
 static void boardTouchBegin() {

@@ -96,4 +96,14 @@ bool setKeyboardLayout(const String& name);
 // Stores the layout `languages` maps to - only when none is stored yet.
 bool adoptBrowserLanguages(const String& languages);
 
+// The device's own name (designer docs/2026-12-02-device-name-and-commands.md,
+// #87): its DHCP hostname and the address of its commands. Empty when none
+// is stored, which means the default (settings/DeviceName.h). Stored only
+// when it passes devicename::check; storing the default itself, or "",
+// removes the key.
+String deviceName();
+bool setDeviceName(const String& name, const String& clientId);
+// The name in force: the stored one or the default for `clientId`.
+String effectiveDeviceName(const String& clientId);
+
 }  // namespace DeviceSettings

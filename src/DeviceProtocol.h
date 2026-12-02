@@ -43,7 +43,11 @@ public:
   //
   // No `url` since 2026-10-14 (schaltli-designer#70): the description goes
   // over the broker, so the designer needs to reach no device directly.
-  void publishHello()
+  // `name` is the device's own name (designer
+  // docs/2026-12-02-device-name-and-commands.md, #87), always sent, the
+  // default included. `project` names the installed project and when it was
+  // exported; left out without one.
+  void publishHello(const String &name, bool hasProject, const String &projectName, const String &exportedAt)
   {
     JsonDocument doc;
     doc["deviceId"] = DEVICE_ID;
@@ -57,6 +61,13 @@ public:
     // where the only evidence is a serial log nobody is watching.
     doc["systemGeneration"] = String(SYSTEM_GENERATION_MAJOR) + "." + String(SYSTEM_GENERATION_MINOR);
     doc["ddfHash"] = DDF_HASH;
+    doc["name"] = name;
+    if (hasProject)
+    {
+      JsonObject project = doc["project"].to<JsonObject>();
+      project["name"] = projectName;
+      if (!exportedAt.isEmpty()) project["exportedAt"] = exportedAt;
+    }
     String payload;
     serializeJson(doc, payload);
     client_.publish(deviceTopic("hello"), payload, true);
@@ -105,6 +116,48 @@ public:
   // The firmware trigger is retained, and loops the same way if it is not
   // cleared (FirmwareUpdater.h).
   void clearFirmwareTrigger() { client_.publish(deviceTopic("firmware"), "", true); }
+
+  // --- The device name and the device commands (designer
+  // docs/device-contract.md §4, «Device name and device commands»)
+
+  static String commandTopic(const String &name) { return String(TOPIC_PREFIX) + "/cmnd/device/" + name; }
+  static String allCommandsTopic() { return String(TOPIC_PREFIX) + "/cmnd/device/all"; }
+  static String displayStateTopic(const String &name)
+  {
+    return String(TOPIC_PREFIX) + "/state/device/" + name + "/display";
+  }
+  // Every device's hello and status, for the names the others carry.
+  static String everyHelloTopic() { return String(TOPIC_PREFIX) + "/+/hello"; }
+  static String everyStatusTopic() { return String(TOPIC_PREFIX) + "/+/status"; }
+
+  // name/result: what became of a name/set.
+  void publishNameResult(const String &requestId, bool ok, const String &name, const String &error)
+  {
+    JsonDocument doc;
+    doc["requestId"] = requestId;
+    doc["ok"] = ok;
+    if (ok) doc["name"] = name;
+    else doc["error"] = error;
+    String payload;
+    serializeJson(doc, payload);
+    client_.publish(deviceTopic("name/result"), payload, false);
+  }
+
+  // A retained command must never run, and the callback cannot tell one:
+  // empty them before the subscriptions are replayed
+  // (MqttClient::setBeforeSubscribeCallback). An empty payload does nothing.
+  void clearRetainedCommands(const String &name)
+  {
+    client_.publish(commandTopic(name), "", true);
+    client_.publish(allCommandsTopic(), "", true);
+    client_.publish(deviceTopic("name/set"), "", true);
+  }
+
+  // `on`, `off` or `dim <n>`; empty removes it (the old name's, on a rename).
+  void publishDisplayState(const String &name, const String &state)
+  {
+    client_.publish(displayStateTopic(name), state, true);
+  }
 
 private:
   MqttClient &client_;

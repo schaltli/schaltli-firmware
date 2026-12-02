@@ -137,6 +137,13 @@ public:
    */
   using ConnectedCallback = std::function<void()>;
   void setConnectedCallback(ConnectedCallback callback) { connectedCallback_ = callback; }
+  // Runs on every connect after "online" and *before* the subscriptions are
+  // replayed: the place to empty a retained trigger that must never run
+  // (designer docs/device-contract.md §4, device commands) - PubSubClient
+  // does not tell a callback that a message was retained, and the broker
+  // handles one connection's packets in order, so an empty retained message
+  // published here is what the subscribe right after it finds.
+  void setBeforeSubscribeCallback(ConnectedCallback callback) { beforeSubscribeCallback_ = callback; }
 
 private:
   WiFiClient wifiClient_;
@@ -155,6 +162,7 @@ private:
   std::map<String, unsigned long> actionCounters_;
 
   ConnectedCallback connectedCallback_;
+  ConnectedCallback beforeSubscribeCallback_;
   
   // Static callback for PubSubClient (forwards to instance method)
   static void staticCallback(char* topic, byte* payload, unsigned int length);

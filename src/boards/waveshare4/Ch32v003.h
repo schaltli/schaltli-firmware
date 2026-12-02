@@ -68,6 +68,15 @@ public:
 
   bool setBacklight(bool on) override { return writeRegister(REG_PWM, on ? 0 : 255); }
 
+  bool canDim() const override { return true; }
+  // Inverted like the line above: 100 % writes 0, 1 % nearly 255.
+  bool setBrightness(int percent) override
+  {
+    if (percent <= 0) return setBacklight(false);
+    if (percent > 100) percent = 100;
+    return writeRegister(REG_PWM, (uint8_t)(255 - (percent * 255 + 50) / 100));
+  }
+
   bool setTouchReset(bool released) override { return setLine(EXIO_TP_RST, released); }
 
   const char *name() const override { return "CH32V003"; }

@@ -827,6 +827,10 @@ struct ProjectConfig {
   // with the project, so a deploy without one removes it and a device with
   // no project has none.
   String settingsPin;
+  // When the designer exported it (ISO 8601, project.json's exportedAt),
+  // empty when it says nothing. Announced with the project's name in
+  // `hello.project` (designer docs/2026-12-02-device-name-and-commands.md).
+  String exportedAt;
   // Combined topics (contract 2.6), in evaluation order - each after every
   // one it reads. The device's own: computed, never published.
   std::vector<combined::CombinedTopic> combinedTopics;

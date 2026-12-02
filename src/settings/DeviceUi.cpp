@@ -7,6 +7,8 @@
 namespace deviceui {
 
 const char* const HEADLINE = "Schaltli is running";
+const char* const NAME_TAKEN_LINE = "Another device is named the same";
+const char* const NAME_TITLE = "Device name";
 const char* const NO_PROJECT_LINE = "No project yet - build a screen in the designer and deploy it.";
 const char* const TEST_PATTERN_HINT = "Long press to go back";
 
@@ -118,6 +120,7 @@ const char* actionName(Action a) {
     case Action::PinBackspace: return "pin-backspace";
     case Action::PinOk: return "pin-ok";
     case Action::KeyPress: return "key-press";
+    case Action::EditName: return "edit-name";
   }
   return "";
 }
@@ -209,7 +212,7 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
   };
   // Higher up for each small line below the version (#86): at 12 % the
   // worst case pushed «Restart» out of the circle.
-  const int small = (s.hardware.empty() ? 0 : 1) + (s.restarts.empty() ? 0 : 1);
+  const int small = (s.hardware.empty() ? 0 : 1) + (s.restarts.empty() ? 0 : 1) + (s.nameTaken ? 1 : 0);
   int y = oy + d * (12 - 3 * small) / 100;
   out.push_back(across(ItemKind::Title, Action::None, y, u * 3 / 2, HEADLINE));
   y += u * 3 / 2;
@@ -220,10 +223,17 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
     out.push_back(line);
     y += 2 * u;
   }
-  Item name = across(ItemKind::Text, Action::None, y, u, s.deviceName);
-  name.tone = Tone::Muted;
+  // Tapped (or the ring on it), it opens its keyboard page.
+  Item name = across(ItemKind::Text, Action::EditName, y, u, s.deviceName);
+  name.tone = s.nameTaken ? Tone::Alarm : Tone::Muted;
   out.push_back(name);
   y += u;
+  if (s.nameTaken) {
+    Item taken = across(ItemKind::Text, Action::None, y, u * 3 / 5, NAME_TAKEN_LINE);
+    taken.tone = Tone::Alarm;
+    out.push_back(taken);
+    y += u * 3 / 5;
+  }
   const std::string versionLabel = "Version: " + s.firmware;
   const int versionLines = versionLabel.size() > 26 ? 2 : 1;
   Item version = across(ItemKind::Text, Action::None, y, versionLines * u * 4 / 5, versionLabel);
@@ -304,8 +314,10 @@ std::vector<Item> layoutMain(const Status& s, int width, int height, bool round)
   }
   std::string who = s.deviceName;
   if (!s.ip.empty()) who += (who.empty() ? "" : " - ") + s.ip;
-  Item name = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u, who);
-  name.tone = Tone::Muted;
+  if (s.nameTaken) who += std::string(" - ") + NAME_TAKEN_LINE;
+  // Tapped, it opens its keyboard page.
+  Item name = make(ItemKind::Text, Action::EditName, 0, a.x, y, a.w, u, who);
+  name.tone = s.nameTaken ? Tone::Alarm : Tone::Muted;
   out.push_back(name);
   y += u;
   // The hardware and the restarts, smaller than the name: for a photo of a
@@ -567,6 +579,24 @@ static std::string& fieldOf(MqttForm& form, MqttField field) {
     case MqttField::User: return form.user;
     default: return form.password;
   }
+}
+
+keyboard::State editName(const std::string& name, keyboard::Layout layout) {
+  keyboard::State st;
+  st.layout = layout;
+  st.layer = keyboard::Layer::Lower;
+  st.text = name;
+  st.bounds = textfield::bounds(0, 63);
+  return st;
+}
+
+std::vector<Item> layoutName(const keyboard::State& state, const std::string& refusal, int width, int height,
+                             bool round) {
+  std::vector<Item> items = layoutKeyboard(state, refusal.empty() ? NAME_TITLE : refusal, false, width, height, round);
+  if (!refusal.empty())
+    for (Item& it : items)
+      if (it.kind == ItemKind::Title) it.tone = Tone::Alarm;
+  return items;
 }
 
 keyboard::State editField(const MqttForm& form, MqttField field, keyboard::Layout layout) {
@@ -867,6 +897,7 @@ const char* pageName(Page page) {
     case Page::Display: return "display";
     case Page::TestPattern: return "test-pattern";
     case Page::Pin: return "pin";
+    case Page::Name: return "name";
   }
   return "";
 }

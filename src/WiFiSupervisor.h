@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_netif.h>
 
 // Keeps a board's station link up after boot, so the boot's own wait for
 // WiFi is a wait and never a verdict.
@@ -31,7 +32,12 @@ public:
     ssid_ = ssid;
     password_ = password;
     active_ = true;
+    // The name DHCP carries (designer docs/2026-12-02-device-name-and-
+    // commands.md, #87): before the station starts, so its first request
+    // already has it.
+    if (!hostname_.isEmpty()) WiFi.setHostname(hostname_.c_str());
     WiFi.mode(WIFI_STA);
+    applyHostname();
     WiFi.setSleep(false);
     if (beginAfterMs > 0)
     {
@@ -101,6 +107,32 @@ public:
     WiFi.disconnect(false);
   }
 
+  // The device's name as its DHCP hostname. Set before begin() it goes out
+  // with the first request; changed later (a rename), it is put on the
+  // running station and the link is made again, so the next DHCP request
+  // carries it - the router learns it only that way.
+  void setHostname(const String &name)
+  {
+    const bool changed = name != hostname_;
+    hostname_ = name;
+    WiFi.setHostname(hostname_.c_str());
+    if (!changed || !active_) return;
+    applyHostname();
+    Serial.printf("[wifi] hostname now \"%s\", reconnecting\n", hostname_.c_str());
+    WiFi.disconnect(false);
+    WiFi.begin(ssid_.c_str(), password_.c_str());
+  }
+
+  // What the station's interface itself says it is called - for the test
+  // interface, so HIL checks what DHCP is sent, not what was asked.
+  static String currentHostname()
+  {
+    esp_netif_t *nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    const char *name = nullptr;
+    if (!nif || esp_netif_get_hostname(nif, &name) != ESP_OK || !name) return String();
+    return String(name);
+  }
+
   bool up() const { return up_; }
   // Whether begin() was called, the network it tries, how often it came up.
   bool active() const { return active_; }
@@ -142,6 +174,15 @@ public:
   }
 
 private:
+  String hostname_;
+
+  void applyHostname()
+  {
+    if (hostname_.isEmpty()) return;
+    esp_netif_t *nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (nif) esp_netif_set_hostname(nif, hostname_.c_str());
+  }
+
   String ssid_;
   String password_;
   bool active_ = false;

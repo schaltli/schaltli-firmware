@@ -173,6 +173,7 @@ bool ProjectLoader::parseJSONDocument(JsonDocument& doc) {
   }
   // Parse basic project info
   project_.name = doc["name"] | "Unnamed Project";
+  project_.exportedAt = doc["exportedAt"] | "";
   project_.screenWidth = doc["screenWidth"] | 300;
   project_.screenHeight = doc["screenHeight"] | 400;
   project_.exportColorDepth = doc["exportColorDepth"] | "1bit";

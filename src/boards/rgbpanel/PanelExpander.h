@@ -18,6 +18,13 @@ public:
 
   virtual bool setBacklight(bool on) = 0;
 
+  // Whether the backlight lights at levels between off and full (DDF
+  // feature `dimming`, designer docs/2026-12-02-device-name-and-commands.md).
+  // The CH422G's is a line, the CH32V003's a PWM.
+  virtual bool canDim() const { return false; }
+  // 1-100 percent; a chip that cannot dim lights at full.
+  virtual bool setBrightness(int percent) { return setBacklight(percent > 0); }
+
   // The touch controller's reset line: false holds it in reset, true
   // releases it.
   virtual bool setTouchReset(bool released) = 0;
