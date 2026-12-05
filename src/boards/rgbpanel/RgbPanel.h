@@ -233,8 +233,10 @@ private:
   }
 
   // Copies whatever the buffer about to be shown still owes, then shows it.
+  // Muted, nothing: what was owed stays owed, for the present after unmute.
   void present(const uint16_t *src)
   {
+    if (muted_) return;
     const size_t i = backIndex_;
     uint16_t *dst = fb_[i];
     lastPresentPixels_ = 0;
@@ -278,6 +280,35 @@ public:
       else { uint16_t *b = back(); for (size_t i = 0; i < pixels; i++) b[i] = colour; }
       flip();
     }
+  }
+
+  // Black on the glass, and nothing else until unmute(): a display that goes
+  // dark with its backlight left on (Wake mode «Keep backlight», #86). Every
+  // present while muted is skipped and its rectangles stay owed; the energy
+  // diagram's and the camera's direct writes into the buffers stop on their
+  // own while the display is dark.
+  void mute()
+  {
+    if (muted_) return;
+    fill(0x0000);
+    muted_ = true;
+  }
+  // Every buffer owes the whole screen afterwards, so the next present -
+  // the wake's render - puts the picture back whole.
+  void unmute()
+  {
+    if (!muted_) return;
+    muted_ = false;
+    oweEverything();
+  }
+  bool muted() const { return muted_; }
+
+  // Restarts the RGB output: the driver begins the next frame from its first
+  // line, and the panel finds the frame's start anew (Wake mode «Panel
+  // restart», #86; the ESP-FAQ's remedy for a panel that lost the frame).
+  bool restartOutput()
+  {
+    return handle_ && esp_lcd_rgb_panel_restart(handle_) == ESP_OK;
   }
 
   String report() const
@@ -405,6 +436,7 @@ private:
   // A fresh buffer owes everything until it has been presented once.
   bool dirtyAll_[3] = {true, true, true};
   uint32_t lastPresentPixels_ = 0;
+  bool muted_ = false;
   size_t count_ = 0;
   size_t backIndex_ = 0;
   int16_t w_ = 0, h_ = 0;

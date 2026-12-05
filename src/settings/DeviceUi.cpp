@@ -121,6 +121,7 @@ const char* actionName(Action a) {
     case Action::PinOk: return "pin-ok";
     case Action::KeyPress: return "key-press";
     case Action::EditName: return "edit-name";
+    case Action::TestWake: return "test-wake";
   }
   return "";
 }
@@ -689,6 +690,16 @@ void nextChoice(DisplayForm& form, int index) {
   } else if (index == 2) {
     using keyboard::Layout;
     form.layout = form.layout == Layout::DeCH ? Layout::DeDE : form.layout == Layout::DeDE ? Layout::EnUS : Layout::DeCH;
+  } else if (index == 3) {
+    form.wakeMode = (WakeMode)(((uint8_t)form.wakeMode + 1) % WAKE_MODE_COUNT);
+  }
+}
+
+const char* wakeModeLabel(WakeMode mode) {
+  switch (mode) {
+    case WakeMode::PanelRestart: return "Panel restart";
+    case WakeMode::KeepBacklight: return "Keep backlight";
+    default: return "Normal";
   }
 }
 
@@ -713,6 +724,13 @@ std::vector<Item> layoutDisplay(const DisplayForm& form, int width, int height, 
     choice(1, "Start screen", screen);
   }
   choice(2, "Keyboard", keyboard::layoutName(form.layout));
+  if (form.goesDark && form.offersWakeMode) {
+    choice(3, "Wake mode", wakeModeLabel(form.wakeMode));
+    // At the foot, as «Save» is on the MQTT page: the display goes dark for
+    // a moment in the mode chosen, and comes back on this page.
+    const int bottom = a.y + a.h - row;
+    out.push_back(make(ItemKind::Button, Action::TestWake, 0, a.x, std::max(y, bottom), a.w, row, "Test wake-up"));
+  }
   return out;
 }
 

@@ -232,6 +232,12 @@ static String idleScreenId;             // empty = feature off, cached from NVS
 // A contact that arrived on a dark screen. Held for the whole contact so a
 // wake cannot also become a tap or a swipe when the finger moves.
 static bool contactOnlyWoke = false;
+// How the display goes dark and comes back (deviceui::WakeMode, #86), cached
+// from NVS with the timer.
+static deviceui::WakeMode wakeMode = deviceui::WakeMode::Normal;
+// «Test wake-up» on the Display page: dark until then, 0 when no test runs.
+static uint32_t wakeTestUntilMs = 0;
+static const uint32_t WAKE_TEST_DARK_MS = 3000;
 
 static bool renderPending = false;
 
@@ -450,9 +456,25 @@ static keyboard::State nameKeys;
 static std::string nameRefusal;
 static void publishHelloNow();
 
+// Dark in the wake mode chosen: the backlight off - on the 4.3B the panel's
+// enable with it - or, «Keep backlight», black on a lit panel.
+static void panelGoDark()
+{
+  if (wakeMode == deviceui::WakeMode::KeepBacklight) panel.mute();
+  else expander.setBacklight(false);
+}
+
 static void panelLitAgain()
 {
+  panel.unmute();
   expander.setBrightness(naming.level());
+  if (wakeMode == deviceui::WakeMode::PanelRestart)
+  {
+    // The panel powered first, then the frame begun anew for it to lock on.
+    delay(20);
+    const bool restarted = panel.restartOutput();
+    Serial.printf("[display] rgb output restarted: %s\n", restarted ? "ok" : "FAILED");
+  }
   naming.displayChanged(true);
 }
 // ddf/get and recovery/get, answered over the broker (DeviceRequests.h).
@@ -808,8 +830,7 @@ static void wakeDisplay()
   if (!displayIsOff) return;
   displayIsOff = false;
   // At the level a dim command set, full until one did.
-  expander.setBrightness(naming.level());
-  naming.displayChanged(true);
+  panelLitAgain();
   // Repainted before the backlight can reveal a stale frame: the panel
   // keeps whatever it last received, and that is the screen from before it
   // went dark, which may be minutes old.
@@ -821,7 +842,7 @@ static void blankDisplay(const char *reason)
 {
   if (displayIsOff) return;
   displayIsOff = true;
-  expander.setBacklight(false);
+  panelGoDark();
   naming.displayChanged(false);
   Serial.printf("[display] off (%s)\n", reason);
   // Dark, every guarded control locks (E2); waking repaints.
@@ -853,6 +874,7 @@ static void applyDeviceSettings()
 {
   displayOffAfterMs = DeviceSettings::displayOffAfterSeconds() * 1000UL;
   idleScreenId = DeviceSettings::idleScreenId();
+  wakeMode = (deviceui::WakeMode)DeviceSettings::wakeMode();
   lastHumanInputMs = millis();
   wakeDisplay();
   Serial.printf("[display] blanking after %us, idle screen \"%s\"\n",
@@ -1427,6 +1449,8 @@ static void displayOpen()
   displayForm.displayOffSeconds = DeviceSettings::displayOffAfterSeconds();
   displayForm.idleScreenId = DeviceSettings::idleScreenId().c_str();
   keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), displayForm.layout);
+  displayForm.offersWakeMode = true;
+  displayForm.wakeMode = (deviceui::WakeMode)DeviceSettings::wakeMode();
   if (projectLoader.isLoaded())
   {
     for (const auto &screen : projectLoader.getProject().screens)
@@ -1444,7 +1468,30 @@ static void displayChoose(int index)
   if (index == 0) DeviceSettings::setDisplayOffAfterSeconds(displayForm.displayOffSeconds);
   if (index == 1) DeviceSettings::setIdleScreenId(displayForm.idleScreenId.c_str());
   if (index == 2) DeviceSettings::setKeyboardLayout(keyboard::layoutName(displayForm.layout));
+  if (index == 3) DeviceSettings::setWakeMode((uint8_t)displayForm.wakeMode);
   applyDeviceSettings();
+}
+
+// «Test wake-up»: the display dark for three seconds in the mode chosen, then
+// lit again as a touch wakes it - so the mode can be tried at the board
+// without waiting for the timer. The settings stay open (the timer's
+// darkness closes them) and come back as they were.
+static void wakeTestStart()
+{
+  wakeTestUntilMs = millis() + WAKE_TEST_DARK_MS;
+  if (wakeTestUntilMs == 0) wakeTestUntilMs = 1;
+  Serial.printf("[display] wake test: dark (%s)\n", deviceui::wakeModeLabel(wakeMode));
+  panelGoDark();
+}
+
+static void wakeTestEnd()
+{
+  wakeTestUntilMs = 0;
+  lastHumanInputMs = millis();
+  panelLitAgain();
+  if (settingsOpen) drawSettings();
+  else renderAndPresent("wake test");
+  Serial.println("[display] wake test: woke");
 }
 
 static void settingsAct(const deviceui::Item &item)
@@ -1490,6 +1537,9 @@ static void settingsAct(const deviceui::Item &item)
   case deviceui::Action::NextChoice:
     displayChoose(item.index);
     drawSettings();
+    break;
+  case deviceui::Action::TestWake:
+    wakeTestStart();
     break;
   case deviceui::Action::OpenWifi:
   case deviceui::Action::Rescan:
@@ -1677,7 +1727,10 @@ static void settingsLoop()
     settingsContact = true;
     settingsDownX = touchX;
     settingsDownY = touchY;
-    settingsSwallow = displayIsOff;  // a first touch on a dark display only wakes it
+    // A first touch on a dark display only wakes it - the wake test's
+    // darkness too, which it ends early.
+    settingsSwallow = displayIsOff || wakeTestUntilMs != 0;
+    if (wakeTestUntilMs) wakeTestEnd();
     if (displayIsOff) wakeDisplay();
     lastHumanInputMs = now;
   }
@@ -1990,6 +2043,8 @@ static void setupNetworking()
            " differed; ?set=partialcheck=on|off)\n";
     out += "  display " + String(displayIsOff ? "off" : "on") + ", blanking after " +
            String(displayOffAfterMs / 1000) + " s, idle screen \"" + idleScreenId + "\"\n";
+    out += "  wake mode " + String(deviceui::wakeModeLabel(wakeMode)) + (wakeTestUntilMs ? ", wake test dark" : "") +
+           (panel.muted() ? ", panel muted" : "") + "\n";
     out += swipe.report();
     out += "  contacts " + String(contactCount) + ", of them missed " + String(missedContacts) +
            " (most samples in a missed one " + String(missedMaxSamples) + ", widest dx " +
@@ -4133,6 +4188,7 @@ void loop()
   turnValuesUs = turnEnergyUs = turnCameraUs = 0;
   if (restartAtMs && millis() >= restartAtMs) ESP.restart();
   if (panicAtMs && millis() >= panicAtMs) abort();
+  if (wakeTestUntilMs && (int32_t)(millis() - wakeTestUntilMs) >= 0) wakeTestEnd();
   // The USB lines first, before any branch below returns: a finger held
   // over USB is lifted from here, and most branches return while a finger
   // is down (TestInterfaceSwitch.h).

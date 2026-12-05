@@ -38,6 +38,14 @@ static const uint32_t DEFAULT_DISPLAY_OFF_SECONDS = 15;
 // to be a timeout; 0 is how you actually say never.
 static const uint32_t MAX_DISPLAY_OFF_SECONDS = 86400;
 
+// How the display goes dark and comes back (#86): 0 Normal, 1 Panel restart,
+// 2 Keep backlight - deviceui::WakeMode, kept a number here so this file
+// needs nothing from the settings UI. Normal out of the box, which is what
+// every board did before; only the RGB boards read it.
+uint8_t wakeMode();
+bool setWakeMode(uint8_t mode);
+static const uint8_t WAKE_MODE_COUNT = 3;
+
 // The screen the device shows at boot, and the one it returns to when the
 // display goes dark. Empty means neither happens: boot renders screen 0 and
 // blanking leaves whatever was on screen, which is what every device did

@@ -13,6 +13,7 @@ const char* KEY_TEST_ON = "testOn";
 const char* KEY_TEST_PASSWORD = "testPw";
 const char* KEY_KEYBOARD = "keyboard";
 const char* KEY_DEVICE_NAME = "devname";
+const char* KEY_WAKE_MODE = "wakeMode";
 }  // namespace
 
 namespace DeviceSettings {
@@ -32,6 +33,23 @@ bool setDisplayOffAfterSeconds(uint32_t seconds) {
   Preferences prefs;
   if (!prefs.begin(NS_DEVICE, false)) return false;
   const bool ok = prefs.putUInt(KEY_DISPLAY_OFF, seconds) > 0;
+  prefs.end();
+  return ok;
+}
+
+uint8_t wakeMode() {
+  Preferences prefs;
+  if (!prefs.begin(NS_DEVICE, true)) return 0;
+  const uint8_t value = prefs.getUChar(KEY_WAKE_MODE, 0);
+  prefs.end();
+  return value < WAKE_MODE_COUNT ? value : 0;
+}
+
+bool setWakeMode(uint8_t mode) {
+  if (mode >= WAKE_MODE_COUNT) return false;
+  Preferences prefs;
+  if (!prefs.begin(NS_DEVICE, false)) return false;
+  const bool ok = prefs.putUChar(KEY_WAKE_MODE, mode) > 0;
   prefs.end();
   return ok;
 }

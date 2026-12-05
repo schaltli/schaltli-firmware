@@ -112,6 +112,7 @@ enum class Action {
   PinOk,
   KeyPress,        // index: the key's, in keyboard::layoutKeys' order
   EditName,        // the device's name on the main page: its keyboard page
+  TestWake,        // the Display page's «Test wake-up»: dark a moment, then lit
 };
 
 struct Item {
@@ -216,6 +217,20 @@ std::vector<Item> layoutMqtt(const MqttForm& form, int width, int height, bool r
 
 // --- The Display page
 
+// How the display goes dark and comes back (#86, 2026-12-05). One 4.3B in
+// the field woke to the panel's own colour bars - no picture arriving -
+// where the bench's never did, so the ways around it are offered on the
+// board rather than guessed at in the firmware:
+//   Normal        backlight off, and on again: what every board did before
+//   PanelRestart  as Normal, and the RGB output restarted after waking -
+//                 the panel finds the picture's start anew
+//   KeepBacklight the backlight stays on and the panel shows black: on the
+//                 4.3B the backlight line is also the panel's enable (DISP),
+//                 so this never switches the panel off at all
+enum class WakeMode : uint8_t { Normal = 0, PanelRestart = 1, KeepBacklight = 2 };
+constexpr uint8_t WAKE_MODE_COUNT = 3;
+const char* wakeModeLabel(WakeMode mode);
+
 struct DisplayForm {
   uint32_t displayOffSeconds = 15;  // 0: never
   std::vector<std::string> screenIds;    // the project's screens, in order
@@ -226,6 +241,10 @@ struct DisplayForm {
   // it goes back to when dark). The PaperS3's never does - e-paper keeps its
   // picture with no power - so its page has «Keyboard» alone (P2).
   bool goesDark = true;
+  // «Wake mode» and «Test wake-up» (#86): the RGB boards', whose backlight
+  // and panel the firmware drives itself. Only where the display goes dark.
+  bool offersWakeMode = false;
+  WakeMode wakeMode = WakeMode::Normal;
 };
 
 // The choices «Display off after» steps through.

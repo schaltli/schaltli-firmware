@@ -396,6 +396,47 @@ void test_display_choices() {
   TEST_ASSERT_EQUAL(2, find(paper, "Keyboard")->index);
 }
 
+// «Wake mode» and «Test wake-up» (#86): only on a board that offers them,
+// and only where the display goes dark.
+void test_display_wake_mode() {
+  DisplayForm f;
+  for (const Screen& sc : SCREENS) {
+    const auto items = layoutDisplay(f, sc.w, sc.h, sc.round);
+    TEST_ASSERT_NULL(find(items, "Wake mode"));
+    TEST_ASSERT_NULL(find(items, "Test wake-up"));
+  }
+  f.offersWakeMode = true;
+  f.screenIds = {"s1"};
+  f.screenNames = {"A screen with a long name"};
+  f.idleScreenId = "s1";
+  // The RGB boards: the 4.3B and 7", and the 4".
+  for (const Screen& sc : {Screen{800, 480, false}, Screen{480, 480, false}}) {
+    const auto items = layoutDisplay(f, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    const Item* mode = find(items, "Wake mode");
+    TEST_ASSERT_NOT_NULL(mode);
+    TEST_ASSERT_EQUAL(3, mode->index);
+    TEST_ASSERT_EQUAL_STRING("Normal", mode->detail.c_str());
+    const Item* test = find(items, "Test wake-up");
+    TEST_ASSERT_NOT_NULL(test);
+    TEST_ASSERT_TRUE(test->action == Action::TestWake);
+    TEST_ASSERT_TRUE(test->y >= mode->y + mode->h);
+    TEST_ASSERT_TRUE(test->y + test->h <= sc.h);
+  }
+
+  nextChoice(f, 3);
+  TEST_ASSERT_TRUE(f.wakeMode == WakeMode::PanelRestart);
+  TEST_ASSERT_EQUAL_STRING("Panel restart", find(layoutDisplay(f, 800, 480, false), "Wake mode")->detail.c_str());
+  nextChoice(f, 3);
+  TEST_ASSERT_TRUE(f.wakeMode == WakeMode::KeepBacklight);
+  TEST_ASSERT_EQUAL_STRING("Keep backlight", wakeModeLabel(f.wakeMode));
+  nextChoice(f, 3);
+  TEST_ASSERT_TRUE(f.wakeMode == WakeMode::Normal);
+
+  f.goesDark = false;
+  TEST_ASSERT_NULL(find(layoutDisplay(f, 960, 540, false), "Wake mode"));
+}
+
 // --- The PIN pad
 
 static PinOutcome typePin(PinPad& pad, const std::string& digits, uint32_t now) {
@@ -632,6 +673,7 @@ int main(int, char**) {
   RUN_TEST(test_wifi_page_message);
   RUN_TEST(test_mqtt_form);
   RUN_TEST(test_display_choices);
+  RUN_TEST(test_display_wake_mode);
   RUN_TEST(test_pin_right_and_wrong);
   RUN_TEST(test_pin_locks_for_a_minute_after_three_wrong);
   RUN_TEST(test_pin_pad_layout);
