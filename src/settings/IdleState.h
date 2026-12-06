@@ -62,6 +62,13 @@ class IdleState {
     before_ = -1;
   }
 
+  // Activity the board counts itself (lastHumanInputMs: a key, the ring, a
+  // question answered) - the idle time runs from the latest. Only awake:
+  // asleep, only a touch counts, and that wakes.
+  void touchedAt(uint32_t at) {
+    if (state_ == State::Awake) lastTouch_ = at;
+  }
+
   State state() const { return state_; }
   // The panel is lit (awake, night, saver) - what the display state says.
   bool lit() const { return state_ != State::Dark; }

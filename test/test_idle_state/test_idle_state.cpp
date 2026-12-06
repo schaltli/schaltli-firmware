@@ -180,6 +180,17 @@ void test_reconfigure() {
   TEST_ASSERT_EQUAL((int)Kind::ShowNight, (int)m.tick(35 * S, 0).kind);
 }
 
+// Activity the board counted: the idle time runs from it, awake only.
+void test_touched_at() {
+  IdleState m(config(15, 5, -1));
+  m.start(0);
+  m.touchedAt(10 * S);
+  TEST_ASSERT_EQUAL((int)Kind::None, (int)m.tick(20 * S, 0).kind);
+  TEST_ASSERT_EQUAL((int)Kind::ShowNight, (int)m.tick(25 * S, 0).kind);
+  m.touchedAt(26 * S);  // asleep: nothing, only a touch wakes
+  TEST_ASSERT_TRUE(m.state() == State::Night);
+}
+
 // millis() wraps after 49 days: the differences still hold.
 void test_wraparound() {
   IdleState m(config(15, 5, -1));
@@ -203,6 +214,7 @@ int main(int, char**) {
   RUN_TEST(test_no_saver_elsewhere);
   RUN_TEST(test_saver_time_setting);
   RUN_TEST(test_reconfigure);
+  RUN_TEST(test_touched_at);
   RUN_TEST(test_wraparound);
   return UNITY_END();
 }

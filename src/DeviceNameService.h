@@ -34,6 +34,7 @@ class DeviceNameService {
     std::function<void()> displayOn;               // as a touch wakes it
     std::function<void()> displayOff;              // as the timeout does
     std::function<void(int)> applyLevel;           // 1-100, the panel lit at it now (canDim only)
+    std::function<void()> idle;                    // «Then» at once (the night screen, or dark)
   };
 
   // hasLight: the panel lights and goes dark (not the PaperS3).
@@ -87,7 +88,6 @@ class DeviceNameService {
     name_ = next;
     client_.unsubscribe(DeviceProtocol::commandTopic(old));
     client_.subscribe(DeviceProtocol::commandTopic(name_));
-    if (hasLight_)
     {
       // Emptied now and once more on the next connect: the new hostname
       // takes the link down right after this, and what was still on its
@@ -162,12 +162,21 @@ class DeviceNameService {
     publishState();
   }
 
+  // The night screen shown, or no longer (designer
+  // docs/2026-12-06-night-screen.md): the state says `idle` meanwhile.
+  void idleChanged(bool idle)
+  {
+    idle_ = idle;
+    publishState();
+  }
+  bool idle() const { return idle_; }
+
   // From the board's connected callback: the state, retained.
   // The old name's state emptied again after a rename (see rename()), only
   // on the first connect after it: later the name may be another device's.
   void onConnected()
   {
-    if (!staleState_.isEmpty() && staleState_ != name_ && hasLight_) protocol_.publishDisplayState(staleState_, "");
+    if (!staleState_.isEmpty() && staleState_ != name_) protocol_.publishDisplayState(staleState_, "");
     staleState_ = "";
     publishState();
   }
@@ -182,14 +191,16 @@ class DeviceNameService {
   String name_;
   String staleState_;  // the name before a rename, its state to empty
   bool lit_ = true;
+  bool idle_ = false;
   int level_ = 100;
 
   String defaultName() const { return String(devicename::defaultFor(client_.getClientId().c_str()).c_str()); }
 
+  // A display without light (the PaperS3) says `on` or `idle`, never `off`.
   void publishState()
   {
-    if (!hasLight_ || !client_.isConnected()) return;
-    protocol_.publishDisplayState(name_, devicecommands::displayState(lit_, level_, canDim_).c_str());
+    if (!client_.isConnected()) return;
+    protocol_.publishDisplayState(name_, devicecommands::displayState(lit_ || !hasLight_, level_, canDim_, idle_).c_str());
   }
 
   void onNameSet(const String &payload)
@@ -238,7 +249,15 @@ class DeviceNameService {
       if (hooks_.restart) hooks_.restart();
       return;
     }
-    if (!hasLight_)
+    // `idle` and `display-on` (waking from the night screen) are for every
+    // display; what needs a light is not for the PaperS3.
+    if (c.kind == Kind::Idle)
+    {
+      Serial.println("[cmnd] idle");
+      if (hooks_.idle) hooks_.idle();
+      return;
+    }
+    if (!hasLight_ && c.kind != Kind::DisplayOn)
     {
       Serial.printf("[cmnd] \"%s\" ignored: no light\n", payload.c_str());
       return;
@@ -258,6 +277,12 @@ class DeviceNameService {
         if (c.level == 0)
         {
           if (hooks_.displayOff) hooks_.displayOff();
+          break;
+        }
+        // On the night screen only until it wakes; then the level as before.
+        if (idle_)
+        {
+          if (lit_ && canDim_ && hooks_.applyLevel) hooks_.applyLevel(c.level);
           break;
         }
         level_ = canDim_ ? c.level : 100;

@@ -24,6 +24,8 @@ Command parse(const std::string& payload) {
     c.kind = Kind::DisplayOn;
   } else if (p == "display-off") {
     c.kind = Kind::DisplayOff;
+  } else if (p == "idle") {
+    c.kind = Kind::Idle;
   } else if (p.rfind("dim ", 0) == 0) {
     const std::string n = trim(p.substr(4));
     if (n.empty() || n.size() > 3) return c;
@@ -37,8 +39,9 @@ Command parse(const std::string& payload) {
   return c;
 }
 
-std::string displayState(bool lit, int level, bool canDim) {
+std::string displayState(bool lit, int level, bool canDim, bool idle) {
   if (!lit) return "off";
+  if (idle) return "idle";
   if (!canDim || level >= 100) return "on";
   return "dim " + std::to_string(level);
 }

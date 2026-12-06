@@ -25,6 +25,9 @@ static void test_commands() {
   TEST_ASSERT_EQUAL_INT(30, d.level);
   TEST_ASSERT_EQUAL_INT(0, parse("dim 0").level);
   TEST_ASSERT_EQUAL_INT(100, parse("dim 100").level);
+  // The night screen (designer docs/2026-12-06-night-screen.md, decision 11).
+  TEST_ASSERT_EQUAL_INT((int)Kind::Idle, (int)parse("idle").kind);
+  TEST_ASSERT_EQUAL_INT((int)Kind::Unknown, (int)parse("Idle").kind);
 }
 
 static void test_not_commands() {
@@ -38,6 +41,10 @@ static void test_display_state() {
   TEST_ASSERT_EQUAL_STRING("on", displayState(true, 100, true).c_str());
   TEST_ASSERT_EQUAL_STRING("dim 30", displayState(true, 30, true).c_str());
   TEST_ASSERT_EQUAL_STRING("on", displayState(true, 30, false).c_str());
+  // The night screen: `idle` whatever its brightness; dark is still off.
+  TEST_ASSERT_EQUAL_STRING("idle", displayState(true, 30, true, true).c_str());
+  TEST_ASSERT_EQUAL_STRING("idle", displayState(true, 100, false, true).c_str());
+  TEST_ASSERT_EQUAL_STRING("off", displayState(false, 100, true, true).c_str());
 }
 
 static void test_peers() {

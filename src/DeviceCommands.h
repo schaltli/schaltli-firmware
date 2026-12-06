@@ -8,7 +8,7 @@
 
 namespace devicecommands {
 
-enum class Kind { Unknown, Empty, Restart, DisplayOn, DisplayOff, Dim };
+enum class Kind { Unknown, Empty, Restart, DisplayOn, DisplayOff, Dim, Idle };
 
 struct Command {
   Kind kind = Kind::Unknown;
@@ -23,8 +23,9 @@ Command parse(const std::string& payload);
 
 // What a display reports on schaltli/state/device/<name>/display.
 // `level` is what dim set (100 when never); a device that cannot dim
-// reports `on` at any level.
-std::string displayState(bool lit, int level, bool canDim);
+// reports `on` at any level. `idle`: the night screen is shown (designer
+// docs/2026-12-06-night-screen.md), reported whatever its brightness.
+std::string displayState(bool lit, int level, bool canDim, bool idle = false);
 
 // The other devices on the broker: per client id the name its hello gave
 // (its default when it gave none) and whether its status says online. Fed
