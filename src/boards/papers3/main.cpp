@@ -46,6 +46,7 @@
 #include "../../project/Keyboard.h"
 #include "../../project/TimePicker.h"
 #include "../../DeviceSettings.h"
+#include "../../settings/IdleState.h"
 #include "../../project/ProjectLoader.h"
 #include "../../project/ThemeVariant.h"
 #include "project/ObjectTypes.h"
@@ -81,6 +82,13 @@ static int currentScreen = 0;
 // (screenOrPopupAt, ProjectTypes.h), or -1 (designer docs/device-contract.md
 // 2.5). This board's own state, never on MQTT.
 static int openPopup = -1;
+// The night screen (designer docs/2026-12-06-night-screen.md, decision 12):
+// after «Idle after» the «Then» screen; «Display off» leaves the picture,
+// so without a night screen the board never idles. A touch on the night
+// screen only wakes, to «On wake» or the screen before.
+static idlestate::IdleState idleState;
+static uint32_t lastHumanInputMs = 0;
+static bool idleSwallow = false;  // the rest of a contact that only woke
 static String lastPopup = "none since boot";
 // The screen or popup a finger acts on now.
 static int activeScreen() { return openPopup >= 0 ? openPopup : currentScreen; }
@@ -282,6 +290,59 @@ static bool settingsOpen = false;
 static const uint32_t SETTINGS_KEEP_MAGIC = 0x5E77135Eu;
 RTC_NOINIT_ATTR uint32_t settingsKeepMagic;
 static void settingsOpenByHand();
+
+static void renderAndPresent(const char *reason);
+static void settingsClose(const char *why);
+
+static int resolveScreenIndex(const String &id)
+{
+  if (id.isEmpty() || !projectLoader.isLoaded()) return -1;
+  const ProjectConfig &project = projectLoader.getProject();
+  for (size_t i = 0; i < project.screens.size(); i++)
+    if (project.screens[i].id == id) return (int)i;
+  return -1;
+}
+
+static idlestate::Config idleConfig()
+{
+  idlestate::Config c;
+  c.nightIndex = resolveScreenIndex(DeviceSettings::nightScreenId());
+  c.wakeIndex = resolveScreenIndex(DeviceSettings::idleScreenId());
+  c.idleAfterMs = c.nightIndex >= 0 ? DeviceSettings::displayOffAfterSeconds() * 1000UL : 0;
+  return c;
+}
+
+static bool idleAsleep() { return idleState.state() != idlestate::State::Awake; }
+
+static void applyIdleStep(const idlestate::Step &s)
+{
+  using idlestate::Kind;
+  switch (s.kind)
+  {
+    case Kind::ShowNight:
+      guards.clear();
+      if (settingsOpen) settingsClose("night screen");
+      openPopup = -1;
+      if (s.screen >= 0) currentScreen = s.screen;
+      renderAndPresent("night screen");
+      naming.idleChanged(true);
+      Serial.printf("[display] night screen %d\n", s.screen);
+      break;
+    case Kind::GoDark:
+      // «Display off» on e-paper: the picture stays, nothing to wake from.
+      idleState.start(millis());
+      break;
+    case Kind::Wake:
+      if (naming.idle()) naming.idleChanged(false);
+      openPopup = -1;
+      if (s.screen >= 0) currentScreen = s.screen;
+      renderAndPresent("woke");
+      Serial.println("[display] woke from the night screen");
+      break;
+    default:
+      break;
+  }
+}
 
 static void renderAndPresent(const char *reason)
 {
@@ -840,6 +901,19 @@ static void serviceTouch()
   int16_t x = 0, y = 0;
   const bool down = readTouch(x, y);
   if (down) panel.noteTouch();
+  if (down) lastHumanInputMs = millis();
+  // On the night screen the first contact only wakes (decision 7), all of it.
+  if (idleSwallow)
+  {
+    if (!down) idleSwallow = false;
+    return;
+  }
+  if (down && idleAsleep())
+  {
+    idleSwallow = true;
+    applyIdleStep(idleState.touch(millis(), currentScreen));
+    return;
+  }
 
   // The picker, as the keyboard: every contact its own, a button on its press.
   if (pickerOpen)
@@ -1160,6 +1234,14 @@ static bool setupPanelAndProject()
   // The first screen of the main row (contract 2.10; before it, the first
   // screen that is not hidden, which is what an older export's row is).
   currentScreen = screengraphproject::startIndex(projectLoader.getProject());
+  // «On wake» if chosen (designer docs/2026-12-06-night-screen.md, decision 3).
+  {
+    const int wakeScreen = resolveScreenIndex(DeviceSettings::idleScreenId());
+    if (wakeScreen >= 0) currentScreen = wakeScreen;
+    idleState.configure(idleConfig());
+    lastHumanInputMs = millis();
+    idleState.start(lastHumanInputMs);
+  }
   Serial.printf("[papers3] project \"%s\" %dx%d, %u screen(s)\n",
                 projectLoader.getProject().name.c_str(), projectLoader.getProject().screenWidth,
                 projectLoader.getProject().screenHeight,
@@ -1566,6 +1648,7 @@ static void displayChoose(int index)
   if (index == 1) DeviceSettings::setIdleScreenId(displayForm.idleScreenId.c_str());
   if (index == 2) DeviceSettings::setKeyboardLayout(keyboard::layoutName(displayForm.layout));
   if (index == 4) DeviceSettings::setNightScreenId(displayForm.nightScreenId.c_str());
+  idleState.configure(idleConfig());
 }
 
 static void settingsAct(const deviceui::Item &item)
@@ -1956,6 +2039,12 @@ static void setupNetworking()
     json.replace("{\"open\":true,", "{\"open\":true,\"lastKeyMs\":" + String(keyboardLastKeyMs) + ",");
     return json;
   });
+  // A save over /api/device-settings in effect at once, as on the others.
+  testInterface.setSettingsChangedHandler([]() {
+    idleState.configure(idleConfig());
+    lastHumanInputMs = millis();
+    applyIdleStep(idleState.displayOn(millis(), currentScreen));
+  });
   testInterface.setDebugHandler([](const String &setting) -> String {
     // ?set=clock...: the board's clock (ClockSync::debug).
     {
@@ -2001,6 +2090,10 @@ static void setupNetworking()
     // ?set=repaint=1 puts the screen back.
     if (setting.startsWith("holdcountdown=") && displayAdapter)
       displayAdapter->showHoldCountdown(setting.substring(14).toInt());
+    // The night screen (hil/night-screen.js reads this line).
+    out += String("idle state ") +
+           (idleState.state() == idlestate::State::Night ? "night" : idleState.state() == idlestate::State::Dark ? "dark" : "awake") +
+           ", then \"" + DeviceSettings::nightScreenId() + "\" at 0 %, screen " + String(currentScreen) + "\n";
     out += "  popup: " + (openPopup >= 0 ? String("open, index ") + String(openPopup) : String("none open")) +
            " - last: " + lastPopup + "\n";
     out += "partials since last full refresh: " + String(panel.partialsSinceFull()) + " of " +
@@ -2039,9 +2132,12 @@ static void setupNetworking()
         if (settingsOpen && settingsPage == deviceui::Page::Main) drawSettings();
       },
       []() { restartAtMs = millis() + 500; },
+      []() { applyIdleStep(idleState.displayOn(millis(), currentScreen)); },
       nullptr,
       nullptr,
-      nullptr,
+      []() {
+        if (!keyboardOpen && !pickerOpen) applyIdleStep(idleState.idleNow(millis(), currentScreen));
+      },
   });
   deviceRequests.subscribe();
   clockSync.subscribe();
@@ -2167,6 +2263,8 @@ void loop()
 
   if (settingsOpen) settingsLoop();
   else serviceTouch();
+  idleState.touchedAt(lastHumanInputMs);
+  applyIdleStep(idleState.tick(millis(), currentScreen));
   guards.tick(millis());
   testInterface.handleClient();
   mqttClient.loop();
