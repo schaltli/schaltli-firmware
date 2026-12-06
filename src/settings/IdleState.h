@@ -152,7 +152,11 @@ class IdleState {
     Step s;
     s.kind = Kind::Wake;
     s.fromDark = state_ == State::Dark;
-    s.screen = config_.wakeIndex >= 0 ? config_.wakeIndex : (before_ >= 0 ? before_ : current);
+    // «Last screen»: back to the screen before only while the night screen
+    // is still what shows. Dark leaves the screen as it is, so a screen
+    // switched to meanwhile (over HTTP, a command) is where it wakes.
+    const bool onNight = config_.nightIndex >= 0 && current == config_.nightIndex;
+    s.screen = config_.wakeIndex >= 0 ? config_.wakeIndex : (onNight && before_ >= 0 ? before_ : current);
     state_ = State::Awake;
     return s;
   }

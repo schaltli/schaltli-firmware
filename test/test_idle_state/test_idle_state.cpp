@@ -192,6 +192,28 @@ void test_touched_at() {
 }
 
 // millis() wraps after 49 days: the differences still hold.
+// Dark leaves the screen as it is: one switched to while dark (a «Go to
+// screen» over HTTP, the HIL) is where the wake lands, not the screen from
+// before (test:quick 2026-12-06, clock-draw on every board). Only the night
+// screen goes back to the screen before it.
+void test_dark_keeps_a_screen_switched_to() {
+  IdleState m(config(15, -1, -1));
+  m.start(0);
+  m.tick(15 * S, 4);
+  TEST_ASSERT_TRUE(m.state() == State::Dark);
+  TEST_ASSERT_EQUAL(6, m.displayOn(20 * S, 6).screen);
+  // Night, then display-off, then a wake: back to the screen before the night.
+  IdleState n(config(15, 2, -1));
+  n.start(0);
+  n.tick(15 * S, 4);
+  n.displayOff(16 * S);
+  TEST_ASSERT_EQUAL(4, n.touch(20 * S, 2).screen);
+  // Night, a screen switched to over it: that one.
+  n.start(30 * S);
+  n.tick(45 * S, 4);
+  TEST_ASSERT_EQUAL(5, n.touch(50 * S, 5).screen);
+}
+
 void test_wraparound() {
   IdleState m(config(15, 5, -1));
   m.start(0xFFFFFFFFUL - 5 * S);
@@ -215,6 +237,7 @@ int main(int, char**) {
   RUN_TEST(test_saver_time_setting);
   RUN_TEST(test_reconfigure);
   RUN_TEST(test_touched_at);
+  RUN_TEST(test_dark_keeps_a_screen_switched_to);
   RUN_TEST(test_wraparound);
   return UNITY_END();
 }
