@@ -42,6 +42,7 @@
 #include "NvsConfigStorage.h"
 #include "TestInterfaceServer.h"
 #include "DeviceRequests.h"
+#include "ClockSync.h"
 #include "TestInterfaceSwitch.h"
 #include "FirmwareUpdater.h"
 #include "BootReport.h"
@@ -118,6 +119,8 @@ static keyboard::State nameKeys;
 static std::string nameRefusal;
 // ddf/get and recovery/get, answered over the broker (DeviceRequests.h).
 static DeviceRequests deviceRequests(mqttClient);
+// The board's clock, from schaltli/clock (ClockSync.h).
+static ClockSync clockSync(mqttClient);
 // hil-on <password> / hil-off over USB (TestInterfaceSwitch.h).
 static TestInterfaceSwitch testInterfaceSwitch;
 static DeployManager deployManager;
@@ -3203,6 +3206,7 @@ static void onMqttMessage(const String &topic, const String &payload) {
   // watching the broker ever sees them.
   // Firmware over the air: stored here, run from loop(), for the same reason.
   if (deviceRequests.onMessage(topic)) return;
+    if (clockSync.onMessage(topic, payload)) return;
   if (topic == deviceTopic("firmware")) {
     firmwareUpdater.onMessage(payload);
     return;
@@ -3316,6 +3320,7 @@ static void setupMqtt(const WiFiCredentials &creds) {
       [](int percent) { boardPanelBrightness(percent); },
   });
   deviceRequests.subscribe();
+  clockSync.subscribe();
   // Firmware over the air (FirmwareUpdater.h), reporting on deploy-status like a
   // project deploy.
   firmwareUpdater.setPublishStatusHandler(publishDeployStatus);
@@ -4214,6 +4219,11 @@ static void setupWiFi() {
     return String(keyboard::describe(keyboardState, keyboardFrame).c_str());
   });
   testInterface.setDebugHandler([](const String &setArg) {
+    // ?set=clock...: the board's clock (ClockSync::debug).
+    {
+      const String c = clockSync.debug(setArg);
+      if (c.length()) return c;
+    }
     if (setArg.startsWith("touchPeriodMs=")) {
       long v = setArg.substring(14).toInt();
       if (v >= 1 && v <= 500) touchPeriodMs = (uint32_t)v;
@@ -4859,6 +4869,7 @@ void loop() {
   }
   firmwareUpdater.service();
   deviceRequests.service();
+  clockSync.service();
   testInterfaceSwitch.service();
   // Guarded controls' covers: open, wait, drop, the arrows bob (docs/2026-11-15-guard.md).
   guards.tick(millis());

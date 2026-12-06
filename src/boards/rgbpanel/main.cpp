@@ -83,6 +83,7 @@
 #include "../../DeployManager.h"
 #include "../../TestInterfaceServer.h"
 #include "../../DeviceRequests.h"
+#include "../../ClockSync.h"
 #include "../../TestInterfaceSwitch.h"
 #include "../../WiFiSupervisor.h"
 #include "../../DeviceNameService.h"
@@ -492,6 +493,8 @@ static void panelLitAgain(bool mayRestart)
 }
 // ddf/get and recovery/get, answered over the broker (DeviceRequests.h).
 static DeviceRequests deviceRequests(mqttClient);
+// The board's clock, from schaltli/clock (ClockSync.h).
+static ClockSync clockSync(mqttClient);
 // hil-on <password> / hil-off over USB (TestInterfaceSwitch.h).
 static TestInterfaceSwitch testInterfaceSwitch;
 static bool topicsSubscribed = false;
@@ -1917,6 +1920,11 @@ static void setupNetworking()
     return String(keyboard::describe(keyboardState, keyboardFrame).c_str());
   });
   testInterface.setDebugHandler([](const String &setArg) -> String {
+    // ?set=clock...: the board's clock (ClockSync::debug).
+    {
+      const String c = clockSync.debug(setArg);
+      if (c.length()) return c;
+    }
     // ?set=charts: the charts' history it holds (ChartFeed::describe).
     if (setArg == "charts") return chartFeed.describe();
     // ?set=coredump: where the last panic happened (BootReport::coreDump).
@@ -2404,6 +2412,7 @@ static void setupNetworking()
   // covers every later connection too.
   mqttClient.subscribe(protocol.deviceTopic("deploy"));
   deviceRequests.subscribe();
+  clockSync.subscribe();
   naming.begin({
       []() { publishHelloNow(); },
       [](const String &name) {
@@ -2444,6 +2453,7 @@ static void setupNetworking()
   mqttClient.setCallback([](const String &topic, const String &payload) {
     if (naming.onMessage(topic, payload)) return;
     if (deviceRequests.onMessage(topic)) return;
+    if (clockSync.onMessage(topic, payload)) return;
     // The charts' history (contract 2.13): held for the shown screen, drawn from loop().
     if (chartFeed.onMessage(topic, payload)) return;
     if (topic == protocol.deviceTopic("firmware"))
@@ -4801,6 +4811,7 @@ void loop()
   }
   firmwareUpdater.service();
   deviceRequests.service();
+  clockSync.service();
   if (pendingDeploy)
   {
     pendingDeploy = false;

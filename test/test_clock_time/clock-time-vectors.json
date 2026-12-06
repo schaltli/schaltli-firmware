@@ -1,0 +1,675 @@
+{
+  "_comment": "lib/clock-time.ts's cases (docs/2026-12-06-clock.md). The firmware (test/test_clock_time) and the app (ClockTimeTest.kt) run the same file. parse: payload -> utc seconds and offset seconds, or null. civil: local seconds -> fields (weekday 0 = Sunday). format: a pattern over fields and a language's names. runOn: set at a monotonic ms, read at another. angles: degrees clockwise from 12. names: lib/clock-time.ts DATE_NAMES, which a device project carries for its dateLanguage.",
+  "names": {
+    "de": {
+      "dayShort": [
+        "So",
+        "Mo",
+        "Di",
+        "Mi",
+        "Do",
+        "Fr",
+        "Sa"
+      ],
+      "dayShortUpper": [
+        "SO",
+        "MO",
+        "DI",
+        "MI",
+        "DO",
+        "FR",
+        "SA"
+      ],
+      "dayLong": [
+        "Sonntag",
+        "Montag",
+        "Dienstag",
+        "Mittwoch",
+        "Donnerstag",
+        "Freitag",
+        "Samstag"
+      ],
+      "monthShort": [
+        "Jan",
+        "Feb",
+        "Mär",
+        "Apr",
+        "Mai",
+        "Jun",
+        "Jul",
+        "Aug",
+        "Sep",
+        "Okt",
+        "Nov",
+        "Dez"
+      ],
+      "monthShortUpper": [
+        "JAN",
+        "FEB",
+        "MÄR",
+        "APR",
+        "MAI",
+        "JUN",
+        "JUL",
+        "AUG",
+        "SEP",
+        "OKT",
+        "NOV",
+        "DEZ"
+      ],
+      "monthLong": [
+        "Januar",
+        "Februar",
+        "März",
+        "April",
+        "Mai",
+        "Juni",
+        "Juli",
+        "August",
+        "September",
+        "Oktober",
+        "November",
+        "Dezember"
+      ],
+      "short": "{dd}.{MM}.",
+      "medium": "{wd} {d}. {mon}",
+      "long": "{WD}, {d}. {MON}"
+    },
+    "en": {
+      "dayShort": [
+        "Sun",
+        "Mon",
+        "Tue",
+        "Wed",
+        "Thu",
+        "Fri",
+        "Sat"
+      ],
+      "dayShortUpper": [
+        "SUN",
+        "MON",
+        "TUE",
+        "WED",
+        "THU",
+        "FRI",
+        "SAT"
+      ],
+      "dayLong": [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday"
+      ],
+      "monthShort": [
+        "Jan",
+        "Feb",
+        "Mar",
+        "Apr",
+        "May",
+        "Jun",
+        "Jul",
+        "Aug",
+        "Sep",
+        "Oct",
+        "Nov",
+        "Dec"
+      ],
+      "monthShortUpper": [
+        "JAN",
+        "FEB",
+        "MAR",
+        "APR",
+        "MAY",
+        "JUN",
+        "JUL",
+        "AUG",
+        "SEP",
+        "OCT",
+        "NOV",
+        "DEC"
+      ],
+      "monthLong": [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December"
+      ],
+      "short": "{dd}/{MM}",
+      "medium": "{wd} {d} {mon}",
+      "long": "{WD}, {d} {MON}"
+    },
+    "fr": {
+      "dayShort": [
+        "dim",
+        "lun",
+        "mar",
+        "mer",
+        "jeu",
+        "ven",
+        "sam"
+      ],
+      "dayShortUpper": [
+        "DIM",
+        "LUN",
+        "MAR",
+        "MER",
+        "JEU",
+        "VEN",
+        "SAM"
+      ],
+      "dayLong": [
+        "dimanche",
+        "lundi",
+        "mardi",
+        "mercredi",
+        "jeudi",
+        "vendredi",
+        "samedi"
+      ],
+      "monthShort": [
+        "jan",
+        "fév",
+        "mars",
+        "avr",
+        "mai",
+        "juin",
+        "juil",
+        "août",
+        "sep",
+        "oct",
+        "nov",
+        "déc"
+      ],
+      "monthShortUpper": [
+        "JAN",
+        "FÉV",
+        "MARS",
+        "AVR",
+        "MAI",
+        "JUIN",
+        "JUIL",
+        "AOÛT",
+        "SEP",
+        "OCT",
+        "NOV",
+        "DÉC"
+      ],
+      "monthLong": [
+        "janvier",
+        "février",
+        "mars",
+        "avril",
+        "mai",
+        "juin",
+        "juillet",
+        "août",
+        "septembre",
+        "octobre",
+        "novembre",
+        "décembre"
+      ],
+      "short": "{dd}/{MM}",
+      "medium": "{wd} {d} {mon}",
+      "long": "{WD} {d} {MON}"
+    },
+    "it": {
+      "dayShort": [
+        "dom",
+        "lun",
+        "mar",
+        "mer",
+        "gio",
+        "ven",
+        "sab"
+      ],
+      "dayShortUpper": [
+        "DOM",
+        "LUN",
+        "MAR",
+        "MER",
+        "GIO",
+        "VEN",
+        "SAB"
+      ],
+      "dayLong": [
+        "domenica",
+        "lunedì",
+        "martedì",
+        "mercoledì",
+        "giovedì",
+        "venerdì",
+        "sabato"
+      ],
+      "monthShort": [
+        "gen",
+        "feb",
+        "mar",
+        "apr",
+        "mag",
+        "giu",
+        "lug",
+        "ago",
+        "set",
+        "ott",
+        "nov",
+        "dic"
+      ],
+      "monthShortUpper": [
+        "GEN",
+        "FEB",
+        "MAR",
+        "APR",
+        "MAG",
+        "GIU",
+        "LUG",
+        "AGO",
+        "SET",
+        "OTT",
+        "NOV",
+        "DIC"
+      ],
+      "monthLong": [
+        "gennaio",
+        "febbraio",
+        "marzo",
+        "aprile",
+        "maggio",
+        "giugno",
+        "luglio",
+        "agosto",
+        "settembre",
+        "ottobre",
+        "novembre",
+        "dicembre"
+      ],
+      "short": "{dd}/{MM}",
+      "medium": "{wd} {d} {mon}",
+      "long": "{WD} {d} {MON}"
+    }
+  },
+  "parse": [
+    {
+      "name": "plain, winter",
+      "payload": "2026-12-06T10:09:30+01:00",
+      "utc": 1796548170,
+      "offset": 3600
+    },
+    {
+      "name": "summer offset",
+      "payload": "2026-07-01T00:00:00+02:00",
+      "utc": 1782856800,
+      "offset": 7200
+    },
+    {
+      "name": "fraction ignored (Home Assistant)",
+      "payload": "2026-12-06T10:09:30.123456+01:00",
+      "utc": 1796548170,
+      "offset": 3600
+    },
+    {
+      "name": "Z is UTC",
+      "payload": "2026-12-06T09:09:30Z",
+      "utc": 1796548170,
+      "offset": 0
+    },
+    {
+      "name": "lower-case t and z",
+      "payload": "2026-12-06t09:09:30z",
+      "utc": 1796548170,
+      "offset": 0
+    },
+    {
+      "name": "space for T",
+      "payload": "2026-12-06 10:09:30+01:00",
+      "utc": 1796548170,
+      "offset": 3600
+    },
+    {
+      "name": "negative offset",
+      "payload": "2026-12-06T04:09:30-05:00",
+      "utc": 1796548170,
+      "offset": -18000
+    },
+    {
+      "name": "half-hour offset",
+      "payload": "2026-12-06T14:39:30+05:30",
+      "utc": 1796548170,
+      "offset": 19800
+    },
+    {
+      "name": "surrounding whitespace",
+      "payload": "  2026-12-06T10:09:30+01:00\n",
+      "utc": 1796548170,
+      "offset": 3600
+    },
+    {
+      "name": "leap second read as 59",
+      "payload": "2016-12-31T23:59:60Z",
+      "utc": 1483228799,
+      "offset": 0
+    },
+    {
+      "name": "leap day",
+      "payload": "2028-02-29T12:00:00+00:00",
+      "utc": 1835438400,
+      "offset": 0
+    },
+    {
+      "name": "no offset",
+      "payload": "2026-12-06T10:09:30",
+      "utc": null
+    },
+    {
+      "name": "date only",
+      "payload": "2026-12-06",
+      "utc": null
+    },
+    {
+      "name": "unix seconds",
+      "payload": "1796548170",
+      "utc": null
+    },
+    {
+      "name": "empty",
+      "payload": "",
+      "utc": null
+    },
+    {
+      "name": "garbage",
+      "payload": "Sonntag 10:09",
+      "utc": null
+    },
+    {
+      "name": "month 13",
+      "payload": "2026-13-06T10:09:30+01:00",
+      "utc": null
+    },
+    {
+      "name": "30 February",
+      "payload": "2026-02-30T10:09:30+01:00",
+      "utc": null
+    },
+    {
+      "name": "hour 24",
+      "payload": "2026-12-06T24:00:00+01:00",
+      "utc": null
+    },
+    {
+      "name": "offset without colon",
+      "payload": "2026-12-06T10:09:30+0100",
+      "utc": null
+    },
+    {
+      "name": "offset hour 24",
+      "payload": "2026-12-06T10:09:30+24:00",
+      "utc": null
+    },
+    {
+      "name": "quoted",
+      "payload": "\"2026-12-06T10:09:30+01:00\"",
+      "utc": null
+    }
+  ],
+  "civil": [
+    {
+      "name": "the test time",
+      "local": 1796551770,
+      "fields": {
+        "year": 2026,
+        "month": 12,
+        "day": 6,
+        "weekday": 0,
+        "hour": 10,
+        "minute": 9,
+        "second": 30
+      }
+    },
+    {
+      "name": "epoch",
+      "local": 0,
+      "fields": {
+        "year": 1970,
+        "month": 1,
+        "day": 1,
+        "weekday": 4,
+        "hour": 0,
+        "minute": 0,
+        "second": 0
+      }
+    },
+    {
+      "name": "before the epoch",
+      "local": -1,
+      "fields": {
+        "year": 1969,
+        "month": 12,
+        "day": 31,
+        "weekday": 3,
+        "hour": 23,
+        "minute": 59,
+        "second": 59
+      }
+    },
+    {
+      "name": "leap day",
+      "local": 1835438400,
+      "fields": {
+        "year": 2028,
+        "month": 2,
+        "day": 29,
+        "weekday": 2,
+        "hour": 12,
+        "minute": 0,
+        "second": 0
+      }
+    },
+    {
+      "name": "end of year",
+      "local": 1798761599,
+      "fields": {
+        "year": 2026,
+        "month": 12,
+        "day": 31,
+        "weekday": 4,
+        "hour": 23,
+        "minute": 59,
+        "second": 59
+      }
+    },
+    {
+      "name": "past 2038",
+      "local": 2208988800,
+      "fields": {
+        "year": 2040,
+        "month": 1,
+        "day": 1,
+        "weekday": 0,
+        "hour": 0,
+        "minute": 0,
+        "second": 0
+      }
+    }
+  ],
+  "format": [
+    {
+      "name": "HH:mm",
+      "local": 1796551770,
+      "lang": "de",
+      "pattern": "{HH}:{mm}",
+      "text": "10:09"
+    },
+    {
+      "name": "HH:mm:ss",
+      "local": 1796551770,
+      "lang": "de",
+      "pattern": "{HH}:{mm}:{ss}",
+      "text": "10:09:30"
+    },
+    {
+      "name": "single hour digit padded",
+      "local": 3723,
+      "lang": "de",
+      "pattern": "{HH}:{mm}:{ss}",
+      "text": "01:02:03"
+    },
+    {
+      "name": "day plain and padded",
+      "local": 1796551770,
+      "lang": "de",
+      "pattern": "{d}|{dd}|{MM}|{yyyy}",
+      "text": "6|06|12|2026"
+    },
+    {
+      "name": "German names",
+      "local": 1796551770,
+      "lang": "de",
+      "pattern": "{wd} {WD} {wdU} {mon} {MON} {monU}",
+      "text": "So Sonntag SO Dez Dezember DEZ"
+    },
+    {
+      "name": "German umlaut upper",
+      "local": 1773921600,
+      "lang": "de",
+      "pattern": "{mon} {monU}",
+      "text": "Mär MÄR"
+    },
+    {
+      "name": "English names",
+      "local": 1796551770,
+      "lang": "en",
+      "pattern": "{wd} {WD} {wdU} {mon} {MON} {monU}",
+      "text": "Sun Sunday SUN Dec December DEC"
+    },
+    {
+      "name": "French names",
+      "local": 1796551770,
+      "lang": "fr",
+      "pattern": "{wd} {WD} {wdU} {mon} {MON} {monU}",
+      "text": "dim dimanche DIM déc décembre DÉC"
+    },
+    {
+      "name": "Italian names",
+      "local": 1796551770,
+      "lang": "it",
+      "pattern": "{wd} {WD} {wdU} {mon} {MON} {monU}",
+      "text": "dom domenica DOM dic dicembre DIC"
+    },
+    {
+      "name": "German date formats",
+      "local": 1796551770,
+      "lang": "de",
+      "pattern": "{short}|{medium}|{long}",
+      "text": "06.12.|So 6. Dez|Sonntag, 6. Dezember"
+    },
+    {
+      "name": "English date formats",
+      "local": 1796551770,
+      "lang": "en",
+      "pattern": "{short}|{medium}|{long}",
+      "text": "06/12|Sun 6 Dec|Sunday, 6 December"
+    },
+    {
+      "name": "French date formats",
+      "local": 1796551770,
+      "lang": "fr",
+      "pattern": "{short}|{medium}|{long}",
+      "text": "06/12|dim 6 déc|dimanche 6 décembre"
+    },
+    {
+      "name": "Italian date formats",
+      "local": 1796551770,
+      "lang": "it",
+      "pattern": "{short}|{medium}|{long}",
+      "text": "06/12|dom 6 dic|domenica 6 dicembre"
+    },
+    {
+      "name": "unknown token and braces kept",
+      "local": 1796551770,
+      "lang": "de",
+      "pattern": "{x} {HH",
+      "text": "{x} {HH"
+    }
+  ],
+  "runOn": [
+    {
+      "name": "same moment",
+      "payload": "2026-12-06T10:09:30+01:00",
+      "setAt": 5000,
+      "readAt": 5000,
+      "local": 1796551770
+    },
+    {
+      "name": "999 ms later still the same second",
+      "payload": "2026-12-06T10:09:30+01:00",
+      "setAt": 5000,
+      "readAt": 5999,
+      "local": 1796551770
+    },
+    {
+      "name": "one second later",
+      "payload": "2026-12-06T10:09:30+01:00",
+      "setAt": 5000,
+      "readAt": 6000,
+      "local": 1796551771
+    },
+    {
+      "name": "over midnight",
+      "payload": "2026-12-06T23:59:59+01:00",
+      "setAt": 0,
+      "readAt": 2000,
+      "local": 1796601601
+    },
+    {
+      "name": "fifty days, past a 32-bit millis wrap",
+      "payload": "2026-12-06T10:09:30+01:00",
+      "setAt": 1000,
+      "readAt": 4320001000,
+      "local": 1800871770
+    }
+  ],
+  "angles": [
+    {
+      "name": "10:09:30 with seconds",
+      "local": 1796551770,
+      "seconds": true,
+      "hour": 304.75,
+      "minute": 57,
+      "second": 180
+    },
+    {
+      "name": "10:09:30 without seconds",
+      "local": 1796551770,
+      "seconds": false,
+      "hour": 304.5,
+      "minute": 54,
+      "second": 0
+    },
+    {
+      "name": "midnight",
+      "local": 1796601600,
+      "seconds": true,
+      "hour": 0,
+      "minute": 0,
+      "second": 0
+    },
+    {
+      "name": "15:45:15 with seconds",
+      "local": 1796571915,
+      "seconds": true,
+      "hour": 112.625,
+      "minute": 271.5,
+      "second": 90
+    }
+  ]
+}

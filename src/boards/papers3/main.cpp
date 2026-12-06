@@ -33,6 +33,7 @@
 #include "../../NvsConfigStorage.h"
 #include "../../TestInterfaceServer.h"
 #include "../../DeviceRequests.h"
+#include "../../ClockSync.h"
 #include "../../TestInterfaceSwitch.h"
 #include "../../WiFiSupervisor.h"
 #include "../../DeviceNameService.h"
@@ -108,6 +109,8 @@ static std::string nameRefusal;
 static void publishHelloNow();
 // ddf/get and recovery/get, answered over the broker (DeviceRequests.h).
 static DeviceRequests deviceRequests(mqttClient);
+// The board's clock, from schaltli/clock (ClockSync.h).
+static ClockSync clockSync(mqttClient);
 // hil-on <password> / hil-off over USB (TestInterfaceSwitch.h).
 static TestInterfaceSwitch testInterfaceSwitch;
 static DeployManager deployManager;
@@ -1943,6 +1946,11 @@ static void setupNetworking()
     return json;
   });
   testInterface.setDebugHandler([](const String &setting) -> String {
+    // ?set=clock...: the board's clock (ClockSync::debug).
+    {
+      const String c = clockSync.debug(setting);
+      if (c.length()) return c;
+    }
     // ?set=charts: the charts' history it holds (ChartFeed::describe).
     if (setting == "charts") return chartFeed.describe();
     String out = "ip " + WiFi.localIP().toString() + "  rssi " + String(WiFi.RSSI()) + " dBm\n";
@@ -2025,6 +2033,7 @@ static void setupNetworking()
       nullptr,
   });
   deviceRequests.subscribe();
+  clockSync.subscribe();
 
   // Firmware over the air (FirmwareUpdater.h). The notice is one clean
   // paint, nothing more during the download - each progress step would be a
@@ -2056,6 +2065,7 @@ static void setupNetworking()
   mqttClient.setCallback([](const String &topic, const String &payload) {
     if (naming.onMessage(topic, payload)) return;
     if (deviceRequests.onMessage(topic)) return;
+    if (clockSync.onMessage(topic, payload)) return;
     // The charts' history (contract 2.13): held for the shown screen, drawn from loop().
     if (chartFeed.onMessage(topic, payload)) return;
     if (topic == protocol.deviceTopic("firmware"))
@@ -2176,6 +2186,7 @@ void loop()
   }
   firmwareUpdater.service();
   deviceRequests.service();
+  clockSync.service();
   testInterfaceSwitch.service();
   if (pendingDeploy)
   {
