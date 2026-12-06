@@ -25,6 +25,10 @@ public:
 
   void showLines(std::initializer_list<String> lines) override;
   void clear() override;
+  // The AMOLED's screen saver (designer docs/2026-12-06-night-screen.md,
+  // decision 8): black, «Screen saver» / «touch to wake» small and dim, at
+  // a place `step` picks - the caller moves it every minute.
+  void showSaver(uint32_t step);
 
 private:
   CanvasPresenter& presenter_;

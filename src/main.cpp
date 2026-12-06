@@ -50,6 +50,7 @@
 #include "DeviceProtocol.h"
 #include "DeviceNameService.h"
 #include "DeviceSettings.h"
+#include "settings/IdleState.h"
 #include <ArduinoJson.h>
 #include "DeployManager.h"
 #include "DeviceInfo.h"
@@ -1210,20 +1211,43 @@ static uint32_t displayOffAfterMs = 0;  // 0 = never, cached from NVS
 // whole value of the feature is that the panel is never found sitting on a
 // screen where a mistaken touch matters, and an index that a redeploy
 // quietly repoints would deliver exactly that.
-static String idleScreenId;  // empty = feature off, cached from NVS
+static String idleScreenId;  // «On wake»; empty = Last screen, cached from NVS
+// The night screen (designer docs/2026-12-06-night-screen.md): «Then», empty
+// for Display off, and «Idle brightness», cached from NVS with the timer.
+static String nightScreenId;
+static uint8_t idleBrightness = DeviceSettings::DEFAULT_IDLE_BRIGHTNESS;
+// Awake, night, saver or dark: idlestate::IdleState decides, the functions
+// below carry it out. While the saver shows, displayIsOff is set with the
+// panel lit, so nothing of the project draws over it.
+static idlestate::IdleState idleState;
+static bool saverShown = false;
+static uint32_t saverStep = 0, saverMovedMs = 0;
+// ?set=saver=<s>: the saver's 24 h shortened, for hil/night-screen.js.
+static uint32_t saverAfterMs = 24UL * 3600UL * 1000UL;
 
 // -1 when nothing is configured, no project is loaded, or the saved id is
 // not in this project. Every caller treats -1 as "leave the screen alone",
 // which is what the device did before this existed - an id the installed
 // project does not have is not a reason to guess at a substitute.
-static int resolveIdleScreenIndex() {
-  if (idleScreenId.isEmpty()) return -1;
+static int resolveScreenIndex(const String &id) {
+  if (id.isEmpty()) return -1;
   if (!projectLoader.isLoaded()) return -1;
   const ProjectConfig &project = projectLoader.getProject();
   for (size_t i = 0; i < project.screens.size(); i++) {
-    if (project.screens[i].id == idleScreenId) return (int)i;
+    if (project.screens[i].id == id) return (int)i;
   }
   return -1;
+}
+static int resolveIdleScreenIndex() { return resolveScreenIndex(idleScreenId); }
+
+static idlestate::Config idleConfig() {
+  idlestate::Config c;
+  c.idleAfterMs = displayOffAfterMs;
+  c.nightIndex = resolveScreenIndex(nightScreenId);
+  c.wakeIndex = resolveIdleScreenIndex();
+  c.amoled = BOARD_AMOLED;
+  c.saverAfterMs = saverAfterMs;
+  return c;
 }
 
 // The screen list the Device tab's dropdown is built from, served by both
@@ -1302,26 +1326,95 @@ static void blankDisplay() {
   guards.clear();
   // The settings close without saving (the spec's edge cases); with no
   // project they stay, on their main page - there is nothing to go back to.
-  if (settingsOpen) {
-    settingsClose("display off");
-    if (settingsOpen) return;
-  }
-
-  // Back to the idle screen, *after* the backlight is off: the panel would
-  // otherwise be seen flipping pages on its way out, which reads as the
-  // device doing something rather than settling. Nothing is visible now, and
-  // wakeDisplay() repaints currentScreenIndex - which this just moved - so
-  // the next person finds the idle screen rather than wherever the last one
-  // left it.
-  const int idle = resolveIdleScreenIndex();
-  if (idle < 0) return;
-  if (idle != currentScreenIndex) renderScreenIndex(idle);
+  if (settingsOpen) settingsClose("display off");
+  // Where it wakes is the wake's business («On wake», or the screen it was
+  // on): the screen stays as it is while dark.
 }
 
+static const char *idleStateName() {
+  switch (idleState.state()) {
+    case idlestate::State::Night: return "night";
+    case idlestate::State::Saver: return "saver";
+    case idlestate::State::Dark: return "dark";
+    default: return "awake";
+  }
+}
+
+// What the state machine decided, done.
+static void applyIdleStep(const idlestate::Step &s) {
+  using idlestate::Kind;
+  switch (s.kind) {
+    case Kind::ShowNight:
+      // As going dark: guards lock, the settings close unsaved; then the
+      // night screen, lit at the idle brightness.
+      guards.clear();
+      if (settingsOpen) settingsClose("night screen");
+      if (displayIsOff) {
+        displayIsOff = false;
+        boardPanelLit(true);
+        naming.displayChanged(true);
+      }
+      boardPanelBrightness(idleBrightness);
+      openPopup = -1;
+      if (s.screen >= 0) renderScreenIndex(s.screen);
+      naming.idleChanged(true);
+      Serial.printf("[display] night screen %d\n", s.screen);
+      break;
+    case Kind::ShowSaver:
+      // Lit, but nothing of the project: displayIsOff keeps it from drawing.
+      guards.clear();
+      if (settingsOpen) settingsClose("screen saver");
+      displayIsOff = true;
+      saverShown = true;
+      // The state says on (decision 8), not idle: what is shown is no screen of the project.
+      if (naming.idle()) naming.idleChanged(false);
+      saverStep = 0;
+      saverMovedMs = millis();
+      displayAdapter.showSaver(saverStep);
+      Serial.println("[display] screen saver");
+      break;
+    case Kind::GoDark:
+      if (naming.idle()) naming.idleChanged(false);
+      if (saverShown) {
+        saverShown = false;
+        displayIsOff = false;  // so blankDisplay darkens the panel
+      }
+      blankDisplay();
+      break;
+    case Kind::Wake:
+      if (naming.idle()) naming.idleChanged(false);
+      openPopup = -1;
+      if (s.fromDark) {
+        // The panel was dark: lit at the kept level, on the wake screen.
+        if (s.screen >= 0) currentScreenIndex = s.screen;
+        wakeDisplay();
+      } else {
+        // From the night screen or the saver: lit all along.
+        saverShown = false;
+        displayIsOff = false;
+        lastHumanInputMs = millis();
+        boardPanelBrightness(naming.level());
+        renderScreenIndex(s.screen >= 0 ? s.screen : currentScreenIndex);
+        Serial.println("[display] woke from the night screen");
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+// Asleep: dark, the night screen or the saver - a touch there only wakes.
+static bool idleAsleep() { return idleState.state() != idlestate::State::Awake; }
+static void idleWakeByTouch() { applyIdleStep(idleState.touch(millis(), currentScreenIndex)); }
+
 static void updateDisplayBlanking() {
-  if (displayOffAfterMs == 0) return;
-  if (displayIsOff) return;
-  if (millis() - lastHumanInputMs >= displayOffAfterMs) blankDisplay();
+  idleState.touchedAt(lastHumanInputMs);
+  applyIdleStep(idleState.tick(millis(), currentScreenIndex));
+  // The saver moves on every minute.
+  if (saverShown && millis() - saverMovedMs >= 60000) {
+    saverMovedMs = millis();
+    displayAdapter.showSaver(++saverStep);
+  }
 }
 
 // Re-read what the Device tab just saved, so it takes effect without a
@@ -1336,7 +1429,11 @@ static void updateDisplayBlanking() {
 static void applyDeviceSettings() {
   displayOffAfterMs = DeviceSettings::displayOffAfterSeconds() * 1000UL;
   idleScreenId = DeviceSettings::idleScreenId();
+  nightScreenId = DeviceSettings::nightScreenId();
+  idleBrightness = DeviceSettings::idleBrightness();
+  idleState.configure(idleConfig());
   lastHumanInputMs = millis();
+  applyIdleStep(idleState.displayOn(millis(), currentScreenIndex));
   wakeDisplay();
   Serial.printf("[display] blanking now after %us, idle screen \"%s\" (index %d)\n",
                 (unsigned)(displayOffAfterMs / 1000), idleScreenId.c_str(),
@@ -1968,8 +2065,9 @@ static void pollTouchGesturesInner() {
     if (touchIsDown) {
       const bool fresh = !touchDown;
       touchDown = true;
-      const bool wasOff = fresh && displayIsOff;
-      if (fresh) wakeDisplay();
+      const bool wasOff = fresh && idleAsleep();
+      if (wasOff) idleWakeByTouch();
+      else if (fresh) wakeDisplay();
       if (!wasOff) pickerTouch(touchX, touchY, true, fresh);
     } else if (touchDown) {
       touchDown = false;
@@ -1982,8 +2080,9 @@ static void pollTouchGesturesInner() {
   if (keyboardOpen) {
     if (touchIsDown && !touchDown) {
       touchDown = true;
-      const bool wasOff = displayIsOff;
-      wakeDisplay();
+      const bool wasOff = idleAsleep();
+      if (wasOff) idleWakeByTouch();
+      else wakeDisplay();
       if (!wasOff) keyboardTouch(touchX, touchY);
     } else if (!touchIsDown) {
       touchDown = false;
@@ -2030,8 +2129,9 @@ static void pollTouchGesturesInner() {
 
     // Human input: keeps the screen alive, and wakes it if it had gone
     // dark. A wake swallows the rest of this contact - see wakeDisplay.
-    const bool wasOff = displayIsOff;
-    wakeDisplay();
+    const bool wasOff = idleAsleep();
+    if (wasOff) idleWakeByTouch();
+    else wakeDisplay();
     if (!wasOff && justWentDown) {
       // Vor allem anderen: ein bedienbarer Balken nimmt den Druck sofort an,
       // damit ein Tipp auf drei Viertel auch drei Viertel bedeutet.
@@ -2580,6 +2680,9 @@ static String buildDebugJson() {
   out += ",\"idleScreenId\":\"" + jsonEscape(idleScreenId) + "\"";
   out += ",\"idleScreenIndex\":" + String(resolveIdleScreenIndex());
   out += ",\"idleMs\":" + String(millis() - lastHumanInputMs);
+  // The night screen (hil/night-screen.js).
+  out += ",\"idleState\":\"" + String(idleStateName()) + "\",\"nightScreenId\":\"" + jsonEscape(nightScreenId) +
+         "\",\"currentScreen\":" + String(currentScreenIndex);
   out += ",\"nowMs\":" + String(millis());
   out += ",\"worstLoopMs\":" + String(worstLoopMs);
   out += ",\"camera\":\"" + jsonEscape(cameraReport()) + "\"";
@@ -2745,8 +2848,9 @@ static void pollEncoder() {
   // adornment SVG, button-0 "Rotate Left".
   // Turning the knob is human input: it keeps the screen alive, and the
   // first detent on a dark screen only wakes it rather than also paging.
-  const bool wasOff = displayIsOff;
-  wakeDisplay();
+  const bool wasOff = idleAsleep();
+  if (wasOff) idleWakeByTouch();
+  else wakeDisplay();
   if (wasOff) return;
   // The device settings take the ring (K2); it does nothing while the
   // keyboard or the picker is open.
@@ -2791,8 +2895,9 @@ static void pollKey() {
     pressed = raw;
     if (!pressed) return;
   }
-  const bool wasOff = displayIsOff;
-  wakeDisplay();
+  const bool wasOff = idleAsleep();
+  if (wasOff) idleWakeByTouch();
+  else wakeDisplay();
   if (wasOff) return;
   if (settingsOpen) {
     settingsPress();
@@ -3316,9 +3421,13 @@ static void setupMqtt(const WiFiCredentials &creds) {
         if (settingsOpen && settingsPage == deviceui::Page::Main) drawSettings();
       },
       []() { restartAtMs = millis() + 500; },
-      []() { wakeDisplay(); },
-      []() { blankDisplay(); },
+      []() { applyIdleStep(idleState.displayOn(millis(), currentScreenIndex)); },
+      []() { applyIdleStep(idleState.displayOff(millis())); },
       [](int percent) { boardPanelBrightness(percent); },
+      []() {
+        // Not over the keyboard or the picker: someone is typing.
+        if (!keyboardOpen && !pickerOpen) applyIdleStep(idleState.idleNow(millis(), currentScreenIndex));
+      },
   });
   deviceRequests.subscribe();
   clockSync.subscribe();
@@ -3329,6 +3438,7 @@ static void setupMqtt(const WiFiCredentials &creds) {
   // Lit first: the display goes dark after inactivity, and a notice nobody can
   // see does not stop anyone pulling the plug.
   firmwareUpdater.setStartHandler([]() {
+    applyIdleStep(idleState.displayOn(millis(), currentScreenIndex));
     wakeDisplay();
     displayAdapter.showLines({"Firmware update", "do not switch off"});
   });
@@ -3990,7 +4100,8 @@ static bool settingsFinger(unsigned long now) {
 // one), as often as the panel takes it; a long press goes back (decision 11).
 static void testPatternLoop(unsigned long now, bool finger) {
   if (finger) {
-    if (displayIsOff) wakeDisplay();
+    if (idleAsleep()) idleWakeByTouch();
+    else if (displayIsOff) wakeDisplay();
     lastHumanInputMs = now;
   }
   if (patternBack.sample(finger ? 1 : 0, settingsLastX, settingsLastY, now)) {
@@ -4062,8 +4173,8 @@ static void settingsLoop() {
     settingsContact = true;
     settingsDownX = settingsLastX;
     settingsDownY = settingsLastY;
-    settingsSwallow = displayIsOff;  // a first touch on a dark display only wakes it
-    if (displayIsOff) wakeDisplay();
+    settingsSwallow = idleAsleep();  // a first touch on a dark display only wakes it
+    if (settingsSwallow) idleWakeByTouch();
     lastHumanInputMs = now;
   } else if (finger) {
     lastHumanInputMs = now;
@@ -4230,6 +4341,16 @@ static void setupWiFi() {
       const String c = clockSync.debug(setArg);
       if (c.length()) return c;
     }
+    // ?set=saver=<s>: the screen saver after s seconds instead of 24 h.
+    // Only an AMOLED answers: hil/night-screen.js asks to know whether a saver is there.
+    if (BOARD_AMOLED && setArg.startsWith("saver=")) {
+      const long v = setArg.substring(6).toInt();
+      if (v >= 1 && v <= 86400) {
+        saverAfterMs = (uint32_t)v * 1000UL;
+        idleState.configure(idleConfig());
+      }
+      return String(String("saver after ") + String(saverAfterMs / 1000) + " s\n");
+    }
     if (setArg.startsWith("touchPeriodMs=")) {
       long v = setArg.substring(14).toInt();
       if (v >= 1 && v <= 500) touchPeriodMs = (uint32_t)v;
@@ -4327,6 +4448,8 @@ void setup() {
   // Read before the project loads, because loadAndRenderProject() renders
   // the idle screen and has to know which one that is.
   idleScreenId = DeviceSettings::idleScreenId();
+  nightScreenId = DeviceSettings::nightScreenId();
+  idleBrightness = DeviceSettings::idleBrightness();
   Serial.printf("[display] blanking after %us of inactivity%s\n",
                 (unsigned)(displayOffAfterMs / 1000), displayOffAfterMs == 0 ? " (never)" : "");
   Serial.printf("[display] idle screen \"%s\"%s\n", idleScreenId.c_str(),

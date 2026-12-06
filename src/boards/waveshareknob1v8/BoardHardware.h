@@ -87,6 +87,7 @@ static bool boardPanelBegin() { return gfx->begin(80000000); }
 // far above anything a camera or an eye would see flicker at. Attached on
 // first use; until then boardEarlyInit's HIGH holds it full.
 static const bool BOARD_CAN_DIM = true;
+static const bool BOARD_AMOLED = false;  // an LCD: no screen saver
 static int boardBacklightLevel = 100;
 static bool boardBacklightPwm = false;
 static void boardBacklightWrite(int percent) {

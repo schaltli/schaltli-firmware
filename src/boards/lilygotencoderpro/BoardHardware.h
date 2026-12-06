@@ -68,6 +68,9 @@ static void boardPanelLit(bool lit) {
 // docs/2026-12-02-device-name-and-commands.md): the AMOLED's own
 // brightness register (0x51), kept through display off and on.
 static const bool BOARD_CAN_DIM = true;
+// An AMOLED burns in: a picture standing 24 h gives way to the screen saver
+// (designer docs/2026-12-06-night-screen.md, decision 8).
+static const bool BOARD_AMOLED = true;
 static void boardPanelBrightness(int percent) {
   if (percent < 1) percent = 1;
   if (percent > 100) percent = 100;

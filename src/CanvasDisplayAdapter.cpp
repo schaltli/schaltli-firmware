@@ -24,6 +24,32 @@ static int16_t halfChordAt(int16_t y) {
   return (int16_t)sqrt((double)inside);
 }
 
+void CanvasDisplayAdapter::showSaver(uint32_t step) {
+  ClippedCanvas16& canvas = presenter_.canvas();
+  canvas.fillScreen(0x0000);
+  canvas.setTextColor(0x4208);  // a dim grey: lit pixels are what burns
+  canvas.setTextWrap(false);
+  canvas.setTextSize(2);
+  const int16_t w = (int16_t)(13 * charWidthFor(2));
+  const int16_t h = (int16_t)(2 * lineHeightFor(2));
+  // A place inside the circle, a different one each step: a small grid of
+  // spots walked by a step that shares no factor with its size.
+  static const int16_t SPOTS = 9;
+  const int16_t spot = (int16_t)((step * 5) % SPOTS);
+  const int16_t reach = (int16_t)(RADIUS / 2 - h / 2);
+  const int16_t cx = (int16_t)(CENTRE + (spot % 3 - 1) * reach);
+  const int16_t cy = (int16_t)(CENTRE + (spot / 3 - 1) * reach);
+  const char* lines[] = {"Screen saver", "touch to wake"};
+  for (int i = 0; i < 2; i++) {
+    const int16_t tw = (int16_t)(strlen(lines[i]) * charWidthFor(2));
+    canvas.setCursor((int16_t)(cx - tw / 2), (int16_t)(cy - h / 2 + i * lineHeightFor(2)));
+    canvas.print(lines[i]);
+  }
+  (void)w;
+  presenter_.present();
+  lv_timer_handler();
+}
+
 void CanvasDisplayAdapter::clear() {
   ClippedCanvas16& canvas = presenter_.canvas();
   canvas.fillScreen(0x0000);
