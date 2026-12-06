@@ -12,6 +12,7 @@
 #include "SpiramAllocator.h"
 #include "NeedleRaster.h"
 #include "Readout.h"
+#include "FlipRaster.h"
 #include "ClockTime.h"
 
 /**
@@ -399,6 +400,14 @@ struct ClockText {
   std::string none;     // shown without a time
   String glyphs;        // the strip's resolved path
   readout::Description desc;  // chars as Latin-1, one byte each (clocktime::latin1)
+  flipraster::Card card;      // a flip card (card.on), drawn with its hinge line
+  bool flip = false;          // transition "flip": a change flips in eight frames
+};
+// A line of a Clock in style Text: written in the object's own font, colour
+// and alignment, as a Live Text is.
+struct ClockLine {
+  std::string pattern;  // clocktime::format tokens, Latin-1
+  std::string none;     // shown without a time
 };
 struct ClockGeom {
   bool on = false;
@@ -406,6 +415,9 @@ struct ClockGeom {
   bool seconds = false;
   std::vector<ClockHand> hands;
   std::vector<ClockText> texts;
+  // Style Text (no face): its lines, the second a line's height below the first.
+  bool text = false;
+  std::vector<ClockLine> lines;
 };
 
 // Base properties for screen objects

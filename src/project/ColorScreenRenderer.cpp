@@ -2188,9 +2188,54 @@ bool ColorScreenRenderer::renderInstrument(const ScreenObject& obj, double at) {
   return true;
 }
 
+// Latin-1 (what a clock's names are held as, for the readout's byte match)
+// back to the UTF-8 a BDF font draws.
+static String utf8FromLatin1(const std::string& s) {
+  String out;
+  out.reserve(s.size() + 4);
+  for (unsigned char c : s) {
+    if (c < 0x80) {
+      out += (char)c;
+    } else {
+      out += (char)(0xC0 | (c >> 6));
+      out += (char)(0x80 | (c & 0x3F));
+    }
+  }
+  return out;
+}
+
 bool ColorScreenRenderer::renderClock(const ScreenObject& obj) {
   const ClockGeom& g = obj.clock;
   if (!g.on) return true;  // nothing a board can draw: nothing (Deploy refuses a board without the feature)
+  if (g.text) {
+    // Style Text: each line a text box in the object's font, as the
+    // designer's renderClockText draws it with the Live Text's code.
+    int64_t local = 0;
+    const bool has = clockNow_ && clockNow_(local);
+    const clocktime::Fields f = clocktime::fields(has ? local : 0);
+    const clocktime::Names& names = projectLoader_.getProject().dateNames;
+    // A line is the font's height; without a font, the box shared among the lines (render-clock.ts).
+    bool known = standIn(obj.properties.fontId) != nullptr;
+    for (const Font& font : projectLoader_.getProject().fonts)
+      if (font.id == obj.properties.fontId) known = true;
+    const int lines = g.lines.empty() ? 1 : (int)g.lines.size();
+    const int lineHeight = known ? getFontSizeById(obj.properties.fontId) : (obj.height / lines > 0 ? obj.height / lines : 1);
+    for (size_t i = 0; i < g.lines.size(); i++) {
+      const ClockLine& line = g.lines[i];
+      ScreenObject row = obj;
+      row.y = obj.y + (int)i * lineHeight;
+      row.height = lineHeight;
+      std::string pattern = line.pattern, none = line.none;
+      if (!clockSeconds_) {
+        // Minutes only: the seconds and their colon go, «--:--:--» too.
+        const size_t at = pattern.find(":{ss}");
+        if (at != std::string::npos) pattern.erase(at, 5);
+        if (none == "--:--:--") none = "--:--";
+      }
+      drawTextBox(row, utf8FromLatin1(has ? clocktime::format(pattern, f, names) : none), false);
+    }
+    return true;
+  }
   const instrumentface::Face* face = instrumentface::get(g.face);
   if (!face) return true;
   const uint32_t t0 = micros();
@@ -2201,15 +2246,43 @@ bool ColorScreenRenderer::renderClock(const ScreenObject& obj) {
   const clocktime::Fields f = clocktime::fields(has ? local : 0);
   const clocktime::Names& names = projectLoader_.getProject().dateNames;
   // The texts first, the hands over them (§2.17, «Drawing»).
-  for (const ClockText& text : g.texts) {
+  for (size_t i = 0; i < g.texts.size(); i++) {
+    const ClockText& text = g.texts[i];
     const instrumentface::Strip* strip = instrumentface::strip(text.glyphs);
     if (!strip) continue;
+    if (!clockSeconds_ && text.pattern.find("{ss}") != std::string::npos) continue;
     const std::string s = has ? clocktime::format(text.pattern, f, names) : text.none;
-    if (!s.empty()) readout::draw(t, text.desc, strip->alpha, strip->width, strip->height, s.c_str());
+    if (!text.card.on) {
+      if (!s.empty()) readout::draw(t, text.desc, strip->alpha, strip->width, strip->height, s.c_str());
+      continue;
+    }
+    // A flip card: the old text flips to the new one over FRAMES frames
+    // (lib/flip-raster.ts); ClockSync redraws the card meanwhile.
+    std::string old = s;
+    int32_t frame = flipraster::FRAMES;
+    if (text.flip && flipFrames_) {
+      const String key = obj.id + "|" + String((int)i);
+      FlipState* st = nullptr;
+      for (FlipState& fs : flips_)
+        if (fs.key == key) st = &fs;
+      if (!st) {
+        flips_.push_back(FlipState{key, s, s, 0});
+      } else {
+        if (st->shown != s) {
+          st->prev = st->shown;
+          st->shown = s;
+          st->startMs = millis();
+        }
+        frame = (int32_t)((millis() - st->startMs) / (flipraster::MS / flipraster::FRAMES));
+        old = st->prev;
+      }
+    }
+    flipraster::draw(t, text.desc, strip->alpha, strip->width, strip->height, text.card, old.c_str(), s.c_str(), frame);
   }
   if (has) {
-    const clocktime::Angles a = clocktime::angles(f, g.seconds);
+    const clocktime::Angles a = clocktime::angles(f, g.seconds && clockSeconds_);
     for (const ClockHand& hand : g.hands) {
+      if (hand.source == 2 && !clockSeconds_) continue;
       const double deg = hand.source == 2 ? a.second : hand.source == 1 ? a.minute : a.hour;
       needleraster::Pose pose;
       pose.angle64 = (int32_t)floor(deg * 64 + 0.5);

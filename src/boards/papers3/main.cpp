@@ -1116,6 +1116,12 @@ static bool setupPanelAndProject()
   renderer = new ColorScreenRenderer(projectLoader, canvas);
   renderer->setChartFeed(&chartFeed);
   renderer->setClockSource([](int64_t &local) { return clockSync.now(local); });
+  // E-paper: a flip card switches at once, never in frames (device contract §2.17).
+  renderer->setFlipFrames(false);
+  clockSync.setFlipFrames(false);
+  // And minutes only: no seconds hand or text, a refresh a minute (§2.17).
+  renderer->setClockSeconds(false);
+  clockSync.setSeconds(false);
   // Paper animates nothing: the energy diagram stands, dots at phase 0.
   renderer->setAnimates(false);
   // {device:id} in a text (designer docs/2026-10-05-placeholder-devices.md).

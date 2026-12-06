@@ -86,18 +86,49 @@ class ClockSync {
     const bool has = now(local);
     const bool changed = takeChanged();
     const int64_t sec = has ? local : -1;
-    if (sec == lastSec_ && !changed) return false;
+    if (sec == lastSec_ && !changed) return flipping(objects, redraw);
     const bool minute = sec < 0 || lastSec_ < 0 || sec / 60 != lastSec_ / 60;
     lastSec_ = sec;
     bool any = false;
     for (const ScreenObject& o : objects) {
       if (o.type != "clock" || !o.clock.on) continue;
-      if (!changed && !minute && !o.clock.seconds) continue;
+      if (!changed && !minute && !(o.clock.seconds && seconds_)) continue;
       redraw(o.x, o.y, o.width, o.height);
       any = true;
+      for (const ClockText& t : o.clock.texts)
+        if (t.flip && flipFrames_) flipFrom_ = monoMs();
     }
     return any;
   }
+
+  // Flip cards keep changing for flipraster::MS after a redraw: their cards
+  // only, a frame's time apart (§2.17, «transition»).
+  template <class F>
+  bool flipping(const std::vector<ScreenObject>& objects, F redraw) {
+    if (flipFrom_ < 0) return false;
+    const int64_t now = monoMs();
+    if (now - flipFrom_ > flipraster::MS + 60) {
+      flipFrom_ = -1;
+      return false;
+    }
+    if (now - lastFlipMs_ < flipraster::MS / flipraster::FRAMES) return false;
+    lastFlipMs_ = now;
+    bool any = false;
+    for (const ScreenObject& o : objects) {
+      if (o.type != "clock" || !o.clock.on) continue;
+      for (const ClockText& t : o.clock.texts) {
+        if (!t.flip) continue;
+        redraw(o.x + t.card.x, o.y + t.card.y, t.card.w, t.card.h);
+        any = true;
+      }
+    }
+    return any;
+  }
+
+  // E-paper: no frames, a card switches at once (§2.17).
+  void setFlipFrames(bool on) { flipFrames_ = on; }
+  // E-paper: a redraw a minute, never a second (§2.17).
+  void setSeconds(bool on) { seconds_ = on; }
 
   // The test interface's ?set=clock...; empty when `arg` is not the clock's.
   String debug(const String& arg) {
@@ -150,4 +181,8 @@ class ClockSync {
   bool pinned_ = false;
   uint32_t received_ = 0, dropped_ = 0, asked_ = 0;
   int64_t lastSec_ = -1;
+  int64_t flipFrom_ = -1;
+  int64_t lastFlipMs_ = 0;
+  bool flipFrames_ = true;
+  bool seconds_ = true;
 };

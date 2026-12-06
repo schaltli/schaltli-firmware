@@ -523,6 +523,20 @@ private:
   uint32_t lastInstrumentFaceUs_ = 0, lastInstrumentNeedleUs_ = 0;
   bool (*clockNow_)(int64_t& local) = nullptr;
   uint32_t lastClockUs_ = 0;
+  // What each flip card shows and since when it changes, by object id and text.
+  struct FlipState {
+    String key;
+    std::string shown, prev;
+    uint32_t startMs = 0;
+  };
+  std::vector<FlipState> flips_;
+  bool flipFrames_ = true;  // false on e-paper: a card switches at once (ง2.17)
+public:
+  void setFlipFrames(bool on) { flipFrames_ = on; }
+  // E-paper shows minutes only (ง2.17): no seconds hand, no seconds text.
+  void setClockSeconds(bool on) { clockSeconds_ = on; }
+private:
+  bool clockSeconds_ = true;
   // A baked face (ยง2.15) copied to the object's place, inside the canvas and
   // the region being drawn; `t` then addresses the face's box for what goes
   // over it. -1: no buffer; 0: nothing of it shows; 1: drawn.

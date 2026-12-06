@@ -554,9 +554,29 @@ ScreenObject ProjectLoader::parseScreenObject(JsonObject objJson) {
       d.y = t["y"] | 0;
       d.center = strcmp(t["align"] | "right", "center") == 0;
       d.color = (uint16_t)(t["color"] | 0);
+      if (t["card"].is<JsonObjectConst>()) {
+        JsonObjectConst c = t["card"].as<JsonObjectConst>();
+        text.card.on = true;
+        text.card.x = c["x"] | 0;
+        text.card.y = c["y"] | 0;
+        text.card.w = c["w"] | 0;
+        text.card.h = c["h"] | 0;
+        text.card.top = (uint16_t)(c["top"] | 0);
+        text.card.bottom = (uint16_t)(c["bottom"] | 0);
+        text.card.line = (uint16_t)(c["line"] | 0);
+        text.flip = strcmp(t["transition"] | "", "flip") == 0;
+      }
       g.texts.push_back(text);
     }
-    g.on = !g.face.isEmpty() && handsOk;
+    g.lines.clear();
+    g.text = strcmp(in["style"] | "", "text") == 0;
+    for (JsonObjectConst l : in["lines"].as<JsonArrayConst>()) {
+      ClockLine line;
+      line.pattern = clocktime::latin1(l["pattern"] | "");
+      line.none = clocktime::latin1(l["none"] | "");
+      g.lines.push_back(line);
+    }
+    g.on = g.text ? !g.lines.empty() : !g.face.isEmpty() && handsOk;
   }
   // A guarded control (device contract §2.14): `properties.guard` and the
   // geometry beside it, kept relative to the object.
