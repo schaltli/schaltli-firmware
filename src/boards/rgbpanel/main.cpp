@@ -495,6 +495,8 @@ static void panelLitAgain(bool mayRestart)
 static DeviceRequests deviceRequests(mqttClient);
 // The board's clock, from schaltli/clock (ClockSync.h).
 static ClockSync clockSync(mqttClient);
+// What the last Clock redraw took, its box drawn and on the glass (/api/debug).
+static uint32_t lastClockRedrawUs = 0;
 // hil-on <password> / hil-off over USB (TestInterfaceSwitch.h).
 static TestInterfaceSwitch testInterfaceSwitch;
 static bool topicsSubscribed = false;
@@ -2061,6 +2063,8 @@ static void setupNetworking()
            String(renderer ? renderer->lastInstrumentNeedleUs() / 1000.0f : 0, 1) + " ms), last swing " +
            String(instrumentMotion.lastSwingFrames()) + " frames in " +
            String(instrumentMotion.lastSwingMs()) + " ms" + String(instrumentMotion.moving() ? " (swinging)" : "") + "\n";
+    out += "  clock redraw: " + String(lastClockRedrawUs / 1000.0f, 1) + " ms, of it the clock " +
+           String(renderer ? renderer->lastClockUs() / 1000.0f : 0, 1) + " ms\n";
     out += "  partial check: " + lastPartialCheck + " (" + String(partialChecks) + " checked, " + String(partialCheckFailures) +
            " differed; ?set=partialcheck=on|off)\n";
     out += "  display " + String(displayIsOff ? "off" : "on") + ", blanking after " +
@@ -4818,7 +4822,11 @@ void loop()
   // the time arrives.
   if (renderer && canvas && projectLoader.isLoaded() && !displayIsOff && !settingsOpen) {
     const Screen *shown = screenOrPopupAt(projectLoader.getProject(), activeScreen());
-    if (shown) clockSync.due(shown->objects, [](int16_t x, int16_t y, int16_t w, int16_t h) { renderRegion(x, y, w, h, "clock"); });
+    if (shown) {
+      const uint32_t t0 = micros();
+      if (clockSync.due(shown->objects, [](int16_t x, int16_t y, int16_t w, int16_t h) { renderRegion(x, y, w, h, "clock"); }))
+        lastClockRedrawUs = micros() - t0;
+    }
   }
   if (pendingDeploy)
   {
