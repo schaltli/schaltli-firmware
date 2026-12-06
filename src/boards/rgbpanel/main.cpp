@@ -370,7 +370,7 @@ static bool measuringPattern = false;
 // while one is up, so a panel that had gone dark before could not be woken
 // - a black screen to hold a ruler against (the 4", 2026-10-31).
 // Lights the panel at the level a dim command set and says so (below).
-static void panelLitAgain();
+static void panelLitAgain(bool mayRestart = true);
 
 static void holdMeasuringPattern()
 {
@@ -464,8 +464,21 @@ static void panelGoDark()
   else expander.setBacklight(false);
 }
 
-static void panelLitAgain()
+// mayRestart false: lit the plain way even in «System restart» - a
+// firmware update waking the display must not restart under itself.
+static void panelLitAgain(bool mayRestart)
 {
+  if (mayRestart && wakeMode == deviceui::WakeMode::SystemRestart)
+  {
+    // The hammer: the board starts from the beginning, panel and all, and
+    // shows live values again once WiFi and the broker are back. The
+    // settings, if open by hand (Test wake-up), open again after it, as
+    // after a deploy (settingsKeepMagic); a restart is not counted in Starts.
+    Serial.println("[display] wake: system restart");
+    Serial.flush();
+    delay(50);
+    ESP.restart();
+  }
   panel.unmute();
   expander.setBrightness(naming.level());
   if (wakeMode == deviceui::WakeMode::PanelRestart)
@@ -824,13 +837,13 @@ static void renderAndPresent(const char *reason)
                 (unsigned long)((t1 - t0) / 1000), (unsigned long)((t2 - t1) / 1000));
 }
 
-static void wakeDisplay()
+static void wakeDisplay(bool mayRestart = true)
 {
   lastHumanInputMs = millis();
   if (!displayIsOff) return;
   displayIsOff = false;
   // At the level a dim command set, full until one did.
-  panelLitAgain();
+  panelLitAgain(mayRestart);
   // Repainted before the backlight can reveal a stale frame: the panel
   // keeps whatever it last received, and that is the screen from before it
   // went dark, which may be minutes old.
@@ -2414,7 +2427,7 @@ static void setupNetworking()
       });
   firmwareUpdater.setClearTriggerHandler([]() { protocol.clearFirmwareTrigger(); });
   firmwareUpdater.setStartHandler([]() {
-    wakeDisplay();
+    wakeDisplay(false);  // never «System restart» mid-update
     if (displayAdapter) displayAdapter->showLines({"Firmware update", "do not switch off"});
   });
   firmwareUpdater.setFailedHandler([]() { renderAndPresent("firmware update failed"); });

@@ -431,6 +431,9 @@ void test_display_wake_mode() {
   TEST_ASSERT_TRUE(f.wakeMode == WakeMode::KeepBacklight);
   TEST_ASSERT_EQUAL_STRING("Keep backlight", wakeModeLabel(f.wakeMode));
   nextChoice(f, 3);
+  TEST_ASSERT_TRUE(f.wakeMode == WakeMode::SystemRestart);
+  TEST_ASSERT_EQUAL_STRING("System restart", find(layoutDisplay(f, 800, 480, false), "Wake mode")->detail.c_str());
+  nextChoice(f, 3);
   TEST_ASSERT_TRUE(f.wakeMode == WakeMode::Normal);
 
   f.goesDark = false;

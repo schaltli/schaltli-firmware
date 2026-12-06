@@ -72,7 +72,7 @@ inline bool save(WebServer& server, String& messageOut) {
   if (server.hasArg("wakeMode")) {
     const long value = server.arg("wakeMode").toInt();
     if (value < 0 || value >= DeviceSettings::WAKE_MODE_COUNT || !DeviceSettings::setWakeMode((uint8_t)value)) {
-      messageOut = "Unknown wake mode - expected 0, 1 or 2";
+      messageOut = "Unknown wake mode - expected 0, 1, 2 or 3";
       return false;
     }
     touchedAnything = true;

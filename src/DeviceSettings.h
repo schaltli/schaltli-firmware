@@ -44,7 +44,7 @@ static const uint32_t MAX_DISPLAY_OFF_SECONDS = 86400;
 // every board did before; only the RGB boards read it.
 uint8_t wakeMode();
 bool setWakeMode(uint8_t mode);
-static const uint8_t WAKE_MODE_COUNT = 3;
+static const uint8_t WAKE_MODE_COUNT = 4;
 
 // The screen the device shows at boot, and the one it returns to when the
 // display goes dark. Empty means neither happens: boot renders screen 0 and

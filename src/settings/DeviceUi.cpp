@@ -699,6 +699,7 @@ const char* wakeModeLabel(WakeMode mode) {
   switch (mode) {
     case WakeMode::PanelRestart: return "Panel restart";
     case WakeMode::KeepBacklight: return "Keep backlight";
+    case WakeMode::SystemRestart: return "System restart";
     default: return "Normal";
   }
 }

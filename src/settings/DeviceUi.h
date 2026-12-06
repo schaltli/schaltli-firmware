@@ -227,8 +227,10 @@ std::vector<Item> layoutMqtt(const MqttForm& form, int width, int height, bool r
 //   KeepBacklight the backlight stays on and the panel shows black: on the
 //                 4.3B the backlight line is also the panel's enable (DISP),
 //                 so this never switches the panel off at all
-enum class WakeMode : uint8_t { Normal = 0, PanelRestart = 1, KeepBacklight = 2 };
-constexpr uint8_t WAKE_MODE_COUNT = 3;
+// SystemRestart: the hammer - waking restarts the whole board, which then
+// needs its WiFi and broker again before it shows live values.
+enum class WakeMode : uint8_t { Normal = 0, PanelRestart = 1, KeepBacklight = 2, SystemRestart = 3 };
+constexpr uint8_t WAKE_MODE_COUNT = 4;
 const char* wakeModeLabel(WakeMode mode);
 
 struct DisplayForm {
