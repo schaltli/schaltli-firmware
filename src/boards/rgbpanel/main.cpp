@@ -972,6 +972,7 @@ static void setupRenderStack()
   renderer = new ColorScreenRenderer(projectLoader, canvas);
   renderer->setChartFeed(&chartFeed);
   renderer->setInstrumentMotion(&instrumentMotion);
+  renderer->setClockSource([](int64_t &local) { return clockSync.now(local); });
   renderer->setCameraFeed(&cameraFeed);
   cameraFeed.setMinPeriodMs(CAMERA_MIN_PERIOD_MS);
   // {device:id} in a text (designer docs/2026-10-05-placeholder-devices.md).
@@ -4812,6 +4813,13 @@ void loop()
   firmwareUpdater.service();
   deviceRequests.service();
   clockSync.service();
+  // A Clock on the screen shown (designer docs/2026-12-06-clock.md): its box
+  // drawn again each second with seconds, each minute without, at once when
+  // the time arrives.
+  if (renderer && canvas && projectLoader.isLoaded() && !displayIsOff && !settingsOpen) {
+    const Screen *shown = screenOrPopupAt(projectLoader.getProject(), activeScreen());
+    if (shown) clockSync.due(shown->objects, [](int16_t x, int16_t y, int16_t w, int16_t h) { renderRegion(x, y, w, h, "clock"); });
+  }
   if (pendingDeploy)
   {
     pendingDeploy = false;

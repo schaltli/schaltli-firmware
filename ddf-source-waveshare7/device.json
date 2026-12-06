@@ -885,7 +885,8 @@
     "panel",
     "navigator",
     "energy-diagram",
-    "chart"
+    "chart",
+    "clock"
   ],
   "supportedFeatures": [
     "local-topics",
@@ -900,7 +901,8 @@
     "instrument-styles",
     "device-settings",
     "device-name",
-    "device-commands"
+    "device-commands",
+    "clock"
   ],
   "supportsSoftwareButtons": true
 }

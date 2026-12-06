@@ -172,4 +172,31 @@ bool Clock::now(int64_t monoMs, int64_t& local) const {
   return true;
 }
 
+std::string latin1(const std::string& utf8) {
+  std::string out;
+  out.reserve(utf8.size());
+  for (size_t i = 0; i < utf8.size();) {
+    const unsigned char c = (unsigned char)utf8[i];
+    uint32_t cp = c;
+    size_t len = 1;
+    if (c >= 0xF0) {
+      len = 4;
+      cp = c & 0x07;
+    } else if (c >= 0xE0) {
+      len = 3;
+      cp = c & 0x0F;
+    } else if (c >= 0xC0) {
+      len = 2;
+      cp = c & 0x1F;
+    }
+    if (len > 1) {
+      if (i + len > utf8.size()) break;
+      for (size_t k = 1; k < len; k++) cp = (cp << 6) | ((unsigned char)utf8[i + k] & 0x3F);
+    }
+    out += cp < 256 ? (char)cp : '?';
+    i += len;
+  }
+  return out;
+}
+
 }  // namespace clocktime

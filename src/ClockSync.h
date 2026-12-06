@@ -23,6 +23,7 @@
 #include "DeviceInfo.h"
 #include "MqttClient.h"
 #include "project/ClockTime.h"
+#include "project/ProjectTypes.h"
 
 class ClockSync {
  public:
@@ -75,6 +76,29 @@ class ClockSync {
     return c;
   }
 
+  // The Clocks among `objects` (a screen's, top level) that must be drawn
+  // again now (§2.17): one with seconds each second, the others when the
+  // minute turns, every one when the time was set or lost. Each one's box
+  // goes to `redraw`; true when there was any. Call from loop().
+  template <class F>
+  bool due(const std::vector<ScreenObject>& objects, F redraw) {
+    int64_t local = 0;
+    const bool has = now(local);
+    const bool changed = takeChanged();
+    const int64_t sec = has ? local : -1;
+    if (sec == lastSec_ && !changed) return false;
+    const bool minute = sec < 0 || lastSec_ < 0 || sec / 60 != lastSec_ / 60;
+    lastSec_ = sec;
+    bool any = false;
+    for (const ScreenObject& o : objects) {
+      if (o.type != "clock" || !o.clock.on) continue;
+      if (!changed && !minute && !o.clock.seconds) continue;
+      redraw(o.x, o.y, o.width, o.height);
+      any = true;
+    }
+    return any;
+  }
+
   // The test interface's ?set=clock...; empty when `arg` is not the clock's.
   String debug(const String& arg) {
     if (arg == "clock=unpin") {
@@ -125,4 +149,5 @@ class ClockSync {
   bool changed_ = false;
   bool pinned_ = false;
   uint32_t received_ = 0, dropped_ = 0, asked_ = 0;
+  int64_t lastSec_ = -1;
 };

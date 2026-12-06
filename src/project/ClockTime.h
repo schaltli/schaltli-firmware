@@ -53,6 +53,11 @@ struct Angles {
 // minute hand moves once a minute and the seconds hand stands at 0.
 Angles angles(const Fields& f, bool withSeconds);
 
+// UTF-8 as Latin-1, one byte a character: what a glyph strip's chars are
+// matched against byte by byte (readout::draw). Every name of de, en, fr
+// and it is Latin-1; a character beyond it becomes '?'.
+std::string latin1(const std::string& utf8);
+
 // A device's clock: set from a message at a monotonic moment (ms), run on
 // from it. Never set = no time.
 class Clock {

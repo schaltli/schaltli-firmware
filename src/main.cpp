@@ -2846,6 +2846,7 @@ static void loadAndRenderProject() {
     screenRenderer = new ColorScreenRenderer(projectLoader, &canvasPresenter.canvas());
     screenRenderer->setChartFeed(&chartFeed);
     screenRenderer->setInstrumentMotion(&instrumentMotion);
+    screenRenderer->setClockSource([](int64_t &local) { return clockSync.now(local); });
     screenRenderer->setCameraFeed(&cameraFeed);
     // {device:id} in a text (designer docs/2026-10-05-placeholder-devices.md).
     // The id is fixed at construction, so it is there before the first draw.
@@ -4870,6 +4871,16 @@ void loop() {
   firmwareUpdater.service();
   deviceRequests.service();
   clockSync.service();
+  // A Clock on the screen shown (designer docs/2026-12-06-clock.md): drawn
+  // again each second with seconds, each minute without, at once when the
+  // time arrives. The knob's screen is drawn whole.
+  if (screenRenderer && projectLoader.isLoaded() && !settingsOpen) {
+    const Screen *shown = screenOrPopupAt(projectLoader.getProject(), activeScreen());
+    if (shown && clockSync.due(shown->objects, [](int16_t, int16_t, int16_t, int16_t) {})) {
+      canvasPresenter.invalidateSlots();
+      renderScreenIndex(currentScreenIndex);
+    }
+  }
   testInterfaceSwitch.service();
   // Guarded controls' covers: open, wait, drop, the arrows bob (docs/2026-11-15-guard.md).
   guards.tick(millis());

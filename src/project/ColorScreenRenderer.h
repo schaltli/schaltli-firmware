@@ -21,6 +21,11 @@
 #include <array>
 #include <functional>
 
+// What a baked face is and where it is drawn (InstrumentFace.h, NeedleRaster.h);
+// the renderer only passes them along here.
+namespace instrumentface { struct Face; }
+namespace needleraster { struct Target; }
+
 // Color (RGB565) counterpart of schaltli-eink's ScreenRenderer -
 // renders into a ClippedCanvas16 instead of a 1-bit ClippedCanvas1, real
 // hex colors instead of black/white thresholding, otherwise mirrors that
@@ -505,12 +510,25 @@ public:
   // A board that swings needles (InstrumentMotion.h) says where each stands
   // meanwhile; without one every needle is drawn at its value.
   void setInstrumentMotion(const InstrumentMotion* motion) { instrumentMotion_ = motion; }
+  // Where a Clock reads the time (ClockSync.h): local seconds, false for
+  // none. Without one every clock is drawn without a time.
+  void setClockSource(bool (*now)(int64_t& local)) { clockNow_ = now; }
+  // What the last Clock draw cost, for /api/debug.
+  uint32_t lastClockUs() const { return lastClockUs_; }
   // What the last styled draw cost, for /api/debug: copying the face, drawing the needle.
   uint32_t lastInstrumentFaceUs() const { return lastInstrumentFaceUs_; }
   uint32_t lastInstrumentNeedleUs() const { return lastInstrumentNeedleUs_; }
 private:
   const InstrumentMotion* instrumentMotion_ = nullptr;
   uint32_t lastInstrumentFaceUs_ = 0, lastInstrumentNeedleUs_ = 0;
+  bool (*clockNow_)(int64_t& local) = nullptr;
+  uint32_t lastClockUs_ = 0;
+  // A baked face (§2.15) copied to the object's place, inside the canvas and
+  // the region being drawn; `t` then addresses the face's box for what goes
+  // over it. -1: no buffer; 0: nothing of it shows; 1: drawn.
+  int blitFace(const ScreenObject& obj, const instrumentface::Face* face, needleraster::Target& t);
+  // A Clock (§2.17): its face, its texts, its hands at the board's time.
+  bool renderClock(const ScreenObject& obj);
 
   // Paints a set of pill-shaped runs, anti-aliased, in one pass - this repo's
   // copy of the designer's components/canvas/renderers/paint-pills.ts.

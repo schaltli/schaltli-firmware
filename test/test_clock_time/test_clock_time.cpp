@@ -145,6 +145,11 @@ static void the_hands_stand_where_the_designer_draws_them() {
   TEST_ASSERT_EQUAL_INT_MESSAGE(0, failures, "angle cases failed, see above");
 }
 
+static void test_latin1() {
+  TEST_ASSERT_EQUAL_STRING("f\xE9vr. ao\xFBt M\xE4rz", clocktime::latin1("f\xC3\xA9vr. ao\xC3\xBBt M\xC3\xA4rz").c_str());
+  TEST_ASSERT_EQUAL_STRING("a?b", clocktime::latin1("a\xE2\x82\xAC" "b").c_str());
+}
+
 int main(int, char**) {
   std::string json;
   if (!readFile(COPY, json)) {
@@ -159,5 +164,6 @@ int main(int, char**) {
   RUN_TEST(every_pattern_formats_as_the_designer_writes_it);
   RUN_TEST(the_clock_runs_on_as_the_designers);
   RUN_TEST(the_hands_stand_where_the_designer_draws_them);
+  RUN_TEST(test_latin1);
   return UNITY_END();
 }

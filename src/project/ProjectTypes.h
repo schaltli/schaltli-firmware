@@ -12,6 +12,7 @@
 #include "SpiramAllocator.h"
 #include "NeedleRaster.h"
 #include "Readout.h"
+#include "ClockTime.h"
 
 /**
  * Data structures for project.json configuration
@@ -386,6 +387,27 @@ struct InstrumentGeom {
   readout::Description readout;
 };
 
+// A Clock (the designer's device contract §2.17): its baked face, the hands
+// each turned by a clock source, the texts written from a pattern with a
+// glyph strip. Drawn from the board's clock (ClockSync.h).
+struct ClockHand {
+  uint8_t source = 0;  // 0 hour, 1 minute, 2 second
+  needleraster::Description needle;
+};
+struct ClockText {
+  std::string pattern;  // clocktime::format tokens
+  std::string none;     // shown without a time
+  String glyphs;        // the strip's resolved path
+  readout::Description desc;  // chars as Latin-1, one byte each (clocktime::latin1)
+};
+struct ClockGeom {
+  bool on = false;
+  String face;  // resolved asset path
+  bool seconds = false;
+  std::vector<ClockHand> hands;
+  std::vector<ClockText> texts;
+};
+
 // Base properties for screen objects
 struct ObjectProperties {
   // Common properties
@@ -622,6 +644,8 @@ struct ScreenObject {
   GuardGeom guard;
   // A styled gauge or bar (§2.15).
   InstrumentGeom instrument;
+  // A Clock's face, hands and texts (§2.17).
+  ClockGeom clock;
   // Only meaningful for "switcher" (children must all be "panel") and
   // "panel" (children are arbitrary regular objects) - every other type is
   // always a leaf (empty). Child x/y are relative to this object's own
@@ -827,6 +851,8 @@ struct ProjectConfig {
   // with the project, so a deploy without one removes it and a device with
   // no project has none.
   String settingsPin;
+  // The names a Clock writes dates with (§2.17 `dateNames`), as Latin-1.
+  clocktime::Names dateNames;
   // When the designer exported it (ISO 8601, project.json's exportedAt),
   // empty when it says nothing. Announced with the project's name in
   // `hello.project` (designer docs/2026-12-02-device-name-and-commands.md).

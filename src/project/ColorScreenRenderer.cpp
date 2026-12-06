@@ -2112,12 +2112,9 @@ double ColorScreenRenderer::instrumentShownAt(const ScreenObject& obj) {
   return instrumentAt(obj);
 }
 
-bool ColorScreenRenderer::renderInstrument(const ScreenObject& obj, double at) {
-  const InstrumentGeom& g = obj.instrument;
-  const instrumentface::Face* face = instrumentface::get(g.face);
-  if (!face) return false;
+int ColorScreenRenderer::blitFace(const ScreenObject& obj, const instrumentface::Face* face, needleraster::Target& t) {
   uint16_t* buffer = canvas_->getBuffer();
-  if (!buffer) return false;
+  if (!buffer) return -1;
   const int32_t W = canvas_->width();
   const int32_t H = canvas_->height();
   // What may be painted: the face, inside the canvas and inside a region
@@ -2133,8 +2130,7 @@ bool ColorScreenRenderer::renderInstrument(const ScreenObject& obj, double at) {
   if (y0 < 0) y0 = 0;
   if (x1 > W) x1 = W;
   if (y1 > H) y1 = H;
-  if (x0 >= x1 || y0 >= y1) return true;
-  const uint32_t tFace = micros();
+  if (x0 >= x1 || y0 >= y1) return 0;
   for (int32_t y = y0; y < y1; y++) {
     uint16_t* row = buffer + (size_t)y * W;
     const int32_t fy = y - obj.y;
@@ -2154,10 +2150,6 @@ bool ColorScreenRenderer::renderInstrument(const ScreenObject& obj, double at) {
       x++;
     }
   }
-  const uint32_t tNeedle = micros();
-  lastInstrumentFaceUs_ = tNeedle - tFace;
-  const needleraster::Pose pose = instrumentPose(g, at);
-  needleraster::Target t;
   t.pixels = buffer + (ptrdiff_t)obj.y * W + obj.x;
   t.stride = W;
   t.width = face->width;
@@ -2166,6 +2158,21 @@ bool ColorScreenRenderer::renderInstrument(const ScreenObject& obj, double at) {
   t.clipY0 = y0 - obj.y;
   t.clipX1 = x1 - obj.x;
   t.clipY1 = y1 - obj.y;
+  return 1;
+}
+
+bool ColorScreenRenderer::renderInstrument(const ScreenObject& obj, double at) {
+  const InstrumentGeom& g = obj.instrument;
+  const instrumentface::Face* face = instrumentface::get(g.face);
+  if (!face) return false;
+  const uint32_t tFace = micros();
+  needleraster::Target t;
+  const int blit = blitFace(obj, face, t);
+  if (blit < 0) return false;
+  if (blit == 0) return true;
+  const uint32_t tNeedle = micros();
+  lastInstrumentFaceUs_ = tNeedle - tFace;
+  const needleraster::Pose pose = instrumentPose(g, at);
   needleraster::draw(t, g.needle, pose);
   // The digits show the value itself, at once - not the needle on its way
   // (§2.15, «The readout»): what a value change redraws the face for.
@@ -2178,6 +2185,40 @@ bool ColorScreenRenderer::renderInstrument(const ScreenObject& obj, double at) {
     }
   }
   lastInstrumentNeedleUs_ = micros() - tNeedle;
+  return true;
+}
+
+bool ColorScreenRenderer::renderClock(const ScreenObject& obj) {
+  const ClockGeom& g = obj.clock;
+  if (!g.on) return true;  // nothing a board can draw: nothing (Deploy refuses a board without the feature)
+  const instrumentface::Face* face = instrumentface::get(g.face);
+  if (!face) return true;
+  const uint32_t t0 = micros();
+  needleraster::Target t;
+  if (blitFace(obj, face, t) <= 0) return true;
+  int64_t local = 0;
+  const bool has = clockNow_ && clockNow_(local);
+  const clocktime::Fields f = clocktime::fields(has ? local : 0);
+  const clocktime::Names& names = projectLoader_.getProject().dateNames;
+  // The texts first, the hands over them (§2.17, «Drawing»).
+  for (const ClockText& text : g.texts) {
+    const instrumentface::Strip* strip = instrumentface::strip(text.glyphs);
+    if (!strip) continue;
+    const std::string s = has ? clocktime::format(text.pattern, f, names) : text.none;
+    if (!s.empty()) readout::draw(t, text.desc, strip->alpha, strip->width, strip->height, s.c_str());
+  }
+  if (has) {
+    const clocktime::Angles a = clocktime::angles(f, g.seconds);
+    for (const ClockHand& hand : g.hands) {
+      const double deg = hand.source == 2 ? a.second : hand.source == 1 ? a.minute : a.hour;
+      needleraster::Pose pose;
+      pose.angle64 = (int32_t)floor(deg * 64 + 0.5);
+      pose.shiftX = 0;
+      pose.shiftY = 0;
+      needleraster::draw(t, hand.needle, pose);
+    }
+  }
+  lastClockUs_ = micros() - t0;
   return true;
 }
 
@@ -3560,6 +3601,7 @@ bool ColorScreenRenderer::renderObjectUnclipped(const ScreenObject& obj, const S
     return renderTabControl(obj, pressedButtonId, pendingSwitchId, pendingSwitchStateIndex, pressedSwitchId, pressedSwitchStateIndex);
   }
   if (obj.type == "camera") return renderCamera(obj);
+  if (obj.type == "clock") return renderClock(obj);
   if (obj.type == "energy-diagram") return renderEnergyDiagram(obj);
   if (obj.type == "chart") return renderChart(obj);
   if (obj.type == "text-field") return renderTextField(obj);

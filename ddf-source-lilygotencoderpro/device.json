@@ -866,7 +866,8 @@
     "switcher",
     "panel",
     "energy-diagram",
-    "chart"
+    "chart",
+    "clock"
   ],
   "supportedFeatures": [
     "local-topics",
@@ -881,7 +882,8 @@
     "device-settings",
     "device-name",
     "device-commands",
-    "dimming"
+    "dimming",
+    "clock"
   ],
   "supportsSoftwareButtons": true,
   "testInterface": {

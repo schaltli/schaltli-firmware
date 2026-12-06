@@ -1115,6 +1115,7 @@ static bool setupPanelAndProject()
   displayAdapter = new PanelDisplayAdapter(*canvas, panel, panel.width(), panel.height());
   renderer = new ColorScreenRenderer(projectLoader, canvas);
   renderer->setChartFeed(&chartFeed);
+  renderer->setClockSource([](int64_t &local) { return clockSync.now(local); });
   // Paper animates nothing: the energy diagram stands, dots at phase 0.
   renderer->setAnimates(false);
   // {device:id} in a text (designer docs/2026-10-05-placeholder-devices.md).
@@ -2187,6 +2188,13 @@ void loop()
   firmwareUpdater.service();
   deviceRequests.service();
   clockSync.service();
+  // A Clock on the screen shown (designer docs/2026-12-06-clock.md): e-paper
+  // shows minutes only, so it is drawn again when the minute turns, and at
+  // once when the time arrives.
+  if (renderer && projectLoader.isLoaded()) {
+    const Screen *shown = screenOrPopupAt(projectLoader.getProject(), activeScreen());
+    if (shown && clockSync.due(shown->objects, [](int16_t, int16_t, int16_t, int16_t) {})) renderPending = true;
+  }
   testInterfaceSwitch.service();
   if (pendingDeploy)
   {

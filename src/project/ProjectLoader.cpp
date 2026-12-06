@@ -179,6 +179,26 @@ bool ProjectLoader::parseJSONDocument(JsonDocument& doc) {
   project_.exportColorDepth = doc["exportColorDepth"] | "1bit";
   project_.decimalSeparator = doc["decimalSeparator"] | ".";
   project_.thousandsSeparator = doc["thousandsSeparator"] | "'";
+  // A Clock's names (§2.17), as Latin-1: what the glyph strips are matched in.
+  {
+    clocktime::Names& n = project_.dateNames;
+    n = clocktime::Names();
+    JsonObjectConst dn = doc["dateNames"].as<JsonObjectConst>();
+    auto list = [&](const char* key, std::vector<std::string>& out) {
+      for (JsonVariantConst v : dn[key].as<JsonArrayConst>()) out.push_back(clocktime::latin1(v | ""));
+    };
+    if (!dn.isNull()) {
+      list("dayShort", n.dayShort);
+      list("dayShortUpper", n.dayShortUpper);
+      list("dayLong", n.dayLong);
+      list("monthShort", n.monthShort);
+      list("monthShortUpper", n.monthShortUpper);
+      list("monthLong", n.monthLong);
+      n.shortPattern = clocktime::latin1(dn["short"] | "");
+      n.mediumPattern = clocktime::latin1(dn["medium"] | "");
+      n.longPattern = clocktime::latin1(dn["long"] | "");
+    }
+  }
   
   // Parse topics
   if (doc["topics"].is<JsonArray>()) {
@@ -496,6 +516,47 @@ ScreenObject ProjectLoader::parseScreenObject(JsonObject objJson) {
       d.color = (uint16_t)(ro["color"] | 0);
       d.decimals = ro["decimals"] | 0;
     }
+  }
+  // A Clock (device contract §2.17): the face, the hands with their source,
+  // the texts with their pattern and strip. Without `clock` nothing is drawn.
+  if (obj.type == "clock" && objJson["clock"].is<JsonObjectConst>()) {
+    JsonObjectConst in = objJson["clock"].as<JsonObjectConst>();
+    ClockGeom& g = obj.clock;
+    g.face = resolveAssetPath(in["face"] | "");
+    g.seconds = in["seconds"] | false;
+    g.hands.clear();
+    g.texts.clear();
+    bool handsOk = true;
+    for (JsonObjectConst h : in["hands"].as<JsonArrayConst>()) {
+      ClockHand hand;
+      const char* src = h["source"] | "hour";
+      hand.source = strcmp(src, "second") == 0 ? 2 : strcmp(src, "minute") == 0 ? 1 : 0;
+      handsOk = needleraster::parseDescription(h["needle"].as<JsonObjectConst>(), hand.needle) && handsOk;
+      g.hands.push_back(hand);
+    }
+    for (JsonObjectConst t : in["texts"].as<JsonArrayConst>()) {
+      ClockText text;
+      text.pattern = clocktime::latin1(t["pattern"] | "");
+      text.none = clocktime::latin1(t["none"] | "");
+      text.glyphs = resolveAssetPath(t["glyphs"] | "");
+      readout::Description& d = text.desc;
+      d.chars = clocktime::latin1(t["chars"] | "");
+      for (JsonArrayConst c : t["cells"].as<JsonArrayConst>()) {
+        readout::Cell cell;
+        cell.sx = c[0] | 0;
+        cell.w = c[1] | 0;
+        cell.advance = c[2] | 0;
+        d.cells.push_back(cell);
+      }
+      d.pad = t["pad"] | 0;
+      d.height = t["height"] | 0;
+      d.x = t["x"] | 0;
+      d.y = t["y"] | 0;
+      d.center = strcmp(t["align"] | "right", "center") == 0;
+      d.color = (uint16_t)(t["color"] | 0);
+      g.texts.push_back(text);
+    }
+    g.on = !g.face.isEmpty() && handsOk;
   }
   // A guarded control (device contract §2.14): `properties.guard` and the
   // geometry beside it, kept relative to the object.
