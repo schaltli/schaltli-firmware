@@ -21,7 +21,9 @@ namespace DeviceSettingsEndpoint {
 inline String currentJson(const String& screensJson) {
   JsonDocument doc;
   doc["displayOffAfterSeconds"] = DeviceSettings::displayOffAfterSeconds();
-  doc["idleScreenId"] = DeviceSettings::idleScreenId();
+  doc["idleScreenId"] = DeviceSettings::idleScreenId();      // «On wake»
+  doc["nightScreenId"] = DeviceSettings::nightScreenId();    // «Then»
+  doc["idleBrightness"] = DeviceSettings::idleBrightness();  // «Idle brightness»
   doc["wakeMode"] = DeviceSettings::wakeMode();
   // Empty when none is stored: the page then sends the browser's languages.
   doc["keyboardLayout"] = DeviceSettings::keyboardLayout();
@@ -62,7 +64,32 @@ inline bool save(WebServer& server, String& messageOut) {
       return false;
     }
     if (!DeviceSettings::setIdleScreenId(id)) {
-      messageOut = "Could not save the screen to return to";
+      messageOut = "Could not save the screen to wake to";
+      return false;
+    }
+    touchedAnything = true;
+    if (messageOut.isEmpty()) messageOut = "Saved";
+  }
+
+  // «Then» (designer docs/2026-12-06-night-screen.md): empty is «Display off».
+  if (server.hasArg("nightScreenId")) {
+    const String id = server.arg("nightScreenId");
+    if (id.length() > DeviceSettings::MAX_IDLE_SCREEN_ID_LENGTH) {
+      messageOut = "Screen id too long";
+      return false;
+    }
+    if (!DeviceSettings::setNightScreenId(id)) {
+      messageOut = "Could not save the night screen";
+      return false;
+    }
+    touchedAnything = true;
+    if (messageOut.isEmpty()) messageOut = "Saved";
+  }
+
+  if (server.hasArg("idleBrightness")) {
+    const long value = server.arg("idleBrightness").toInt();
+    if (value < 0 || value > 100 || !DeviceSettings::setIdleBrightness((uint8_t)value)) {
+      messageOut = "Unknown idle brightness - expected 10, 25, 50 or 100";
       return false;
     }
     touchedAnything = true;
@@ -103,7 +130,7 @@ inline bool save(WebServer& server, String& messageOut) {
     // Not a silent success: a request naming no known field is a caller
     // bug, and answering "Saved" to it would hide the typo it almost
     // certainly is.
-    messageOut = "Nothing to save - expected displayOffAfterSeconds, idleScreenId, wakeMode or keyboardLayout";
+    messageOut = "Nothing to save - expected displayOffAfterSeconds, nightScreenId, idleBrightness, idleScreenId, wakeMode or keyboardLayout";
     return false;
   }
   return true;

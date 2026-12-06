@@ -234,22 +234,29 @@ constexpr uint8_t WAKE_MODE_COUNT = 4;
 const char* wakeModeLabel(WakeMode mode);
 
 struct DisplayForm {
-  uint32_t displayOffSeconds = 15;  // 0: never
+  uint32_t displayOffSeconds = 15;  // «Idle after»; 0: never
   std::vector<std::string> screenIds;    // the project's screens, in order
   std::vector<std::string> screenNames;
-  std::string idleScreenId;               // empty: none
+  // «On wake» (designer docs/2026-12-06-night-screen.md): the screen it wakes
+  // to and boots on; empty, or one the project lacks: «Last screen».
+  std::string idleScreenId;
+  // «Then»: the night screen; empty, or one the project lacks: «Display off».
+  std::string nightScreenId;
+  // «Idle brightness», on a light that dims, with a night screen.
+  bool dims = false;
+  uint8_t idleBrightness = 25;
   keyboard::Layout layout = keyboard::Layout::EnUS;
-  // A display that goes dark: «Display off after» and «Start screen» (where
-  // it goes back to when dark). The PaperS3's never does - e-paper keeps its
-  // picture with no power - so its page has «Keyboard» alone (P2).
-  bool goesDark = true;
   // «Wake mode» and «Test wake-up» (#86): the RGB boards', whose backlight
-  // and panel the firmware drives itself. Only where the display goes dark.
+  // and panel the firmware drives itself.
   bool offersWakeMode = false;
   WakeMode wakeMode = WakeMode::Normal;
 };
 
-// The choices «Display off after» steps through.
+// Whether «Then» names a screen of the project - what the page shows and
+// the device does; a missing one is «Display off».
+bool nightScreenShown(const DisplayForm& form);
+
+// The choices «Idle after» steps through.
 const std::vector<uint32_t>& displayOffChoices();
 std::string displayOffLabel(uint32_t seconds);
 // A tap on choice `index`: the next value, round.

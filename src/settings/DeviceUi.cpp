@@ -676,17 +676,37 @@ std::string displayOffLabel(uint32_t seconds) {
   return std::to_string(seconds / 3600) + " h";
 }
 
+// None, then each screen in turn, then none again; a screen the project
+// lacks steps to the first.
+static void stepScreen(const std::vector<std::string>& ids, std::string& id) {
+  auto it = std::find(ids.begin(), ids.end(), id);
+  if (id.empty() || it == ids.end()) id = ids.empty() ? "" : ids.front();
+  else id = (it + 1 == ids.end()) ? "" : *(it + 1);
+}
+
+static const std::string* screenName(const DisplayForm& form, const std::string& id) {
+  if (id.empty()) return nullptr;
+  for (size_t i = 0; i < form.screenIds.size(); i++)
+    if (form.screenIds[i] == id) return i < form.screenNames.size() ? &form.screenNames[i] : &form.screenIds[i];
+  return nullptr;
+}
+
+bool nightScreenShown(const DisplayForm& form) { return screenName(form, form.nightScreenId) != nullptr; }
+
 void nextChoice(DisplayForm& form, int index) {
   if (index == 0) {
     const auto& c = displayOffChoices();
     auto it = std::find(c.begin(), c.end(), form.displayOffSeconds);
     form.displayOffSeconds = (it == c.end() || it + 1 == c.end()) ? c.front() : *(it + 1);
   } else if (index == 1) {
-    // None, then each screen in turn, then none again.
-    const auto& ids = form.screenIds;
-    auto it = std::find(ids.begin(), ids.end(), form.idleScreenId);
-    if (form.idleScreenId.empty() || it == ids.end()) form.idleScreenId = ids.empty() ? "" : ids.front();
-    else form.idleScreenId = (it + 1 == ids.end()) ? "" : *(it + 1);
+    stepScreen(form.screenIds, form.idleScreenId);
+  } else if (index == 4) {
+    stepScreen(form.screenIds, form.nightScreenId);
+  } else if (index == 5) {
+    static const uint8_t steps[] = {10, 25, 50, 100};
+    size_t i = 0;
+    while (i < 4 && steps[i] != form.idleBrightness) i++;
+    form.idleBrightness = steps[i >= 3 ? 0 : i + 1];
   } else if (index == 2) {
     using keyboard::Layout;
     form.layout = form.layout == Layout::DeCH ? Layout::DeDE : form.layout == Layout::DeDE ? Layout::EnUS : Layout::DeCH;
@@ -717,15 +737,16 @@ std::vector<Item> layoutDisplay(const DisplayForm& form, int width, int height, 
     out.push_back(item);
     y += row;
   };
-  if (form.goesDark) {
-    choice(0, "Display off after", displayOffLabel(form.displayOffSeconds));
-    std::string screen = "None";
-    for (size_t i = 0; i < form.screenIds.size(); i++)
-      if (form.screenIds[i] == form.idleScreenId) screen = i < form.screenNames.size() ? form.screenNames[i] : form.screenIds[i];
-    choice(1, "Start screen", screen);
+  choice(0, "Idle after", displayOffLabel(form.displayOffSeconds));
+  if (form.displayOffSeconds != 0) {
+    const std::string* night = screenName(form, form.nightScreenId);
+    choice(4, "Then", night ? *night : std::string("Display off"));
+    if (night && form.dims) choice(5, "Idle brightness", std::to_string(form.idleBrightness) + " %");
   }
+  const std::string* wake = screenName(form, form.idleScreenId);
+  choice(1, "On wake", wake ? *wake : std::string("Last screen"));
   choice(2, "Keyboard", keyboard::layoutName(form.layout));
-  if (form.goesDark && form.offersWakeMode) {
+  if (form.offersWakeMode) {
     choice(3, "Wake mode", wakeModeLabel(form.wakeMode));
     // At the foot, as «Save» is on the MQTT page: the display goes dark for
     // a moment in the mode chosen, and comes back on this page.

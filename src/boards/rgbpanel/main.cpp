@@ -1467,6 +1467,9 @@ static void displayOpen()
   displayForm = deviceui::DisplayForm();
   displayForm.displayOffSeconds = DeviceSettings::displayOffAfterSeconds();
   displayForm.idleScreenId = DeviceSettings::idleScreenId().c_str();
+  displayForm.nightScreenId = DeviceSettings::nightScreenId().c_str();
+  displayForm.idleBrightness = DeviceSettings::idleBrightness();
+  displayForm.dims = naming.canDim();
   keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), displayForm.layout);
   displayForm.offersWakeMode = true;
   displayForm.wakeMode = (deviceui::WakeMode)DeviceSettings::wakeMode();
@@ -1488,6 +1491,8 @@ static void displayChoose(int index)
   if (index == 1) DeviceSettings::setIdleScreenId(displayForm.idleScreenId.c_str());
   if (index == 2) DeviceSettings::setKeyboardLayout(keyboard::layoutName(displayForm.layout));
   if (index == 3) DeviceSettings::setWakeMode((uint8_t)displayForm.wakeMode);
+  if (index == 4) DeviceSettings::setNightScreenId(displayForm.nightScreenId.c_str());
+  if (index == 5) DeviceSettings::setIdleBrightness(displayForm.idleBrightness);
   applyDeviceSettings();
 }
 

@@ -71,6 +71,25 @@ bool setIdleScreenId(const String& id);
 // longer than this is a caller error rather than something to truncate.
 static const size_t MAX_IDLE_SCREEN_ID_LENGTH = 64;
 
+// Since the night screen (designer docs/2026-12-06-night-screen.md, #91) the
+// id above is «On wake»: the screen a device wakes to and boots on, empty
+// for «Last screen». Its key stays idleScrId, so a start screen set before
+// keeps doing what a person saw it do.
+//
+// «Then»: the screen shown, lit, when the device has been idle - empty for
+// «Display off», which is what every device did before. An id the project
+// no longer has means «Display off» as well, and stays stored.
+String nightScreenId();
+bool setNightScreenId(const String& id);
+
+// «Idle brightness», in percent: how bright a night screen is on a device
+// that dims. One of IDLE_BRIGHTNESS_STEPS; 25 until set.
+uint8_t idleBrightness();
+bool setIdleBrightness(uint8_t percent);
+static const uint8_t IDLE_BRIGHTNESS_STEPS[] = {10, 25, 50, 100};
+static const uint8_t IDLE_BRIGHTNESS_STEP_COUNT = 4;
+static const uint8_t DEFAULT_IDLE_BRIGHTNESS = 25;
+
 // The test interface (TestInterfaceServer): off from the factory, switched on
 // at the device with a password, kept across restarts (designer repo,
 // docs/device-contract.md §6, #70, 2026-10-14). Until then it was open on

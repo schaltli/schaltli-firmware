@@ -14,18 +14,29 @@
 static const char DEVICE_SETTINGS_TAB_HTML[] PROGMEM = R"=====(
 <div id="device-message" class="message"></div>
 <div class="form-group">
-<label for="dsOff">Turn the display off after</label>
+<label for="dsOff">Idle after</label>
 <input id="dsOff" type="number" min="0" max="86400" step="1" placeholder="15">
-<div class="hint">Seconds without a touch (on the Knob, or a turn of its ring). 0 keeps the display
-on for good. Values arriving over MQTT do not count as activity, so a screen showing
-live readings still goes dark.</div>
+<div class="hint">Seconds without a touch (on the Knob, or a turn of its ring). 0 means never.
+Values arriving over MQTT do not count as activity.</div>
 </div>
 <div class="form-group">
-<label for="dsIdle">When it goes dark, return to</label>
-<select id="dsIdle"><option value="">Stay on the current screen</option></select>
-<div class="hint">This screen is also the one shown at boot. Point it at something
-harmless - a light, say - so the panel is never found sitting on a screen where a
-mistaken touch matters. The critical screens stay one swipe away.</div>
+<label for="dsNight">Then</label>
+<select id="dsNight"><option value="">Display off</option></select>
+<div class="hint">Display off, or a screen of the project shown lit - a night screen with a
+clock, say. A touch on it only wakes the device.</div>
+</div>
+<div class="form-group">
+<label for="dsBright">Idle brightness</label>
+<select id="dsBright"><option value="10">10 %</option><option value="25">25 %</option>
+<option value="50">50 %</option><option value="100">100 %</option></select>
+<div class="hint">How bright the night screen is, on a display that dims. The 4.3B and 7"
+show it at full brightness.</div>
+</div>
+<div class="form-group">
+<label for="dsIdle">On wake</label>
+<select id="dsIdle"><option value="">Last screen</option></select>
+<div class="hint">The screen a touch wakes the device to, and the one it shows at boot.
+Last screen goes back to where it was; at boot, that is the project's first screen.</div>
 <div id="dsNoProject" class="hint" style="display:none;color:#c62828">No project is
 loaded right now, so the screen list is empty. Any screen already chosen is kept.</div>
 </div>
@@ -48,6 +59,29 @@ var m=document.getElementById('device-message');
 m.className='message show '+type;
 m.textContent=text;
 setTimeout(function(){m.classList.remove('show')},5000);}
+// A screen list with `none` first. A saved id belonging to a project that is
+// not loaded right now (none installed yet, or another one) must stay
+// selected rather than being quietly reset by a dropdown that cannot see it.
+function deviceSettingsScreens(id,none,screens,chosen){
+var sel=document.getElementById(id);
+sel.innerHTML='';
+var n=document.createElement('option');
+n.value='';
+n.textContent=none;
+sel.appendChild(n);
+var found=false;
+screens.forEach(function(s){
+var o=document.createElement('option');
+o.value=s.id;
+o.textContent=s.name?s.name:s.id;
+sel.appendChild(o);
+if(s.id===chosen){found=true}});
+if(chosen&&!found){
+var o=document.createElement('option');
+o.value=chosen;
+o.textContent=chosen+' (not in the installed project)';
+sel.appendChild(o);}
+sel.value=chosen?chosen:'';}
 function deviceSettingsLoad(){
 fetch('/api/device-settings').then(function(r){return r.json()}).then(function(d){
 document.getElementById('dsOff').value=d.displayOffAfterSeconds;
@@ -59,35 +93,18 @@ lf.append('browserLanguages',(navigator.languages&&navigator.languages.length?na
 fetch('/api/device-settings',{method:'POST',body:lf}).then(function(){return fetch('/api/device-settings')})
 .then(function(r){return r.json()}).then(function(k){if(k.keyboardLayout)document.getElementById('dsKeyboard').value=k.keyboardLayout})
 .catch(function(){});}
-var sel=document.getElementById('dsIdle');
-sel.innerHTML='';
-var none=document.createElement('option');
-none.value='';
-none.textContent='Stay on the current screen';
-sel.appendChild(none);
 var screens=d.screens||[];
-var found=false;
-screens.forEach(function(s){
-var o=document.createElement('option');
-o.value=s.id;
-o.textContent=s.name?s.name:s.id;
-sel.appendChild(o);
-if(s.id===d.idleScreenId){found=true}});
-// A saved id belonging to a project that is not loaded right now (none
-// installed yet, or another one) must stay selected rather than being quietly
-// reset to "none" by a dropdown that cannot see it.
-if(d.idleScreenId&&!found){
-var o=document.createElement('option');
-o.value=d.idleScreenId;
-o.textContent=d.idleScreenId+' (not in the installed project)';
-sel.appendChild(o);}
-sel.value=d.idleScreenId?d.idleScreenId:'';
+deviceSettingsScreens('dsNight','Display off',screens,d.nightScreenId);
+deviceSettingsScreens('dsIdle','Last screen',screens,d.idleScreenId);
+document.getElementById('dsBright').value=String(d.idleBrightness||25);
 document.getElementById('dsNoProject').style.display=screens.length?'none':'block';
 }).catch(function(){
 deviceSettingsMessage('error','Could not read the current settings')});}
 function deviceSettingsSave(){
 var f=new FormData();
 f.append('displayOffAfterSeconds',document.getElementById('dsOff').value);
+f.append('nightScreenId',document.getElementById('dsNight').value);
+f.append('idleBrightness',document.getElementById('dsBright').value);
 f.append('idleScreenId',document.getElementById('dsIdle').value);
 f.append('keyboardLayout',document.getElementById('dsKeyboard').value);
 fetch('/api/device-settings',{method:'POST',body:f})

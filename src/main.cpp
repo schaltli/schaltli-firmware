@@ -3795,6 +3795,9 @@ static void displayOpen() {
   displayForm = deviceui::DisplayForm();
   displayForm.displayOffSeconds = DeviceSettings::displayOffAfterSeconds();
   displayForm.idleScreenId = DeviceSettings::idleScreenId().c_str();
+  displayForm.nightScreenId = DeviceSettings::nightScreenId().c_str();
+  displayForm.idleBrightness = DeviceSettings::idleBrightness();
+  displayForm.dims = naming.canDim();
   keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), displayForm.layout);
   if (projectLoader.isLoaded()) {
     for (const auto &screen : projectLoader.getProject().screens) {
@@ -3810,6 +3813,8 @@ static void displayChoose(int index) {
   if (index == 0) DeviceSettings::setDisplayOffAfterSeconds(displayForm.displayOffSeconds);
   if (index == 1) DeviceSettings::setIdleScreenId(displayForm.idleScreenId.c_str());
   if (index == 2) DeviceSettings::setKeyboardLayout(keyboard::layoutName(displayForm.layout));
+  if (index == 4) DeviceSettings::setNightScreenId(displayForm.nightScreenId.c_str());
+  if (index == 5) DeviceSettings::setIdleBrightness(displayForm.idleBrightness);
   applyDeviceSettings();
 }
 

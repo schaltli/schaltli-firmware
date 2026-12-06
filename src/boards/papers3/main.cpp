@@ -1539,13 +1539,16 @@ static void mqttPollTry()
   drawSettings();
 }
 
-// --- The Display page: saved at the tap. Only the keyboard: this board
-// never goes dark, so «Display off after» and «Start screen» are not on it.
+// --- The Display page: saved at the tap. «Idle after», «Then» and «On wake»
+// (designer docs/2026-12-06-night-screen.md, decision 12): no light, so no
+// «Idle brightness»; «Display off» leaves the picture as it is.
 
 static void displayOpen()
 {
   displayForm = deviceui::DisplayForm();
-  displayForm.goesDark = false;  // e-paper keeps its picture: «Keyboard» alone
+  displayForm.displayOffSeconds = DeviceSettings::displayOffAfterSeconds();
+  displayForm.idleScreenId = DeviceSettings::idleScreenId().c_str();
+  displayForm.nightScreenId = DeviceSettings::nightScreenId().c_str();
   keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), displayForm.layout);
   if (projectLoader.isLoaded())
     for (const auto &screen : projectLoader.getProject().screens)
@@ -1562,6 +1565,7 @@ static void displayChoose(int index)
   if (index == 0) DeviceSettings::setDisplayOffAfterSeconds(displayForm.displayOffSeconds);
   if (index == 1) DeviceSettings::setIdleScreenId(displayForm.idleScreenId.c_str());
   if (index == 2) DeviceSettings::setKeyboardLayout(keyboard::layoutName(displayForm.layout));
+  if (index == 4) DeviceSettings::setNightScreenId(displayForm.nightScreenId.c_str());
 }
 
 static void settingsAct(const deviceui::Item &item)

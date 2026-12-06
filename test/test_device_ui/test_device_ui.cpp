@@ -385,19 +385,93 @@ void test_display_choices() {
   for (const Screen& sc : SCREENS) {
     const auto items = layoutDisplay(f, sc.w, sc.h, sc.round);
     checkLayout(items, sc);
-    TEST_ASSERT_EQUAL_STRING("Licht", find(items, "Start screen")->detail.c_str());
+    TEST_ASSERT_EQUAL_STRING("Licht", find(items, "On wake")->detail.c_str());
     TEST_ASSERT_EQUAL_STRING("de-CH", find(items, "Keyboard")->detail.c_str());
+    TEST_ASSERT_NULL(find(items, "Display off after"));
+    TEST_ASSERT_NULL(find(items, "Start screen"));
   }
-  // A display that never goes dark (e-paper, P2): «Keyboard» alone, still choice 2.
-  f.goesDark = false;
-  const auto paper = layoutDisplay(f, 960, 540, false);
-  TEST_ASSERT_NULL(find(paper, "Display off after"));
-  TEST_ASSERT_NULL(find(paper, "Start screen"));
-  TEST_ASSERT_EQUAL(2, find(paper, "Keyboard")->index);
 }
 
-// «Wake mode» and «Test wake-up» (#86): only on a board that offers them,
-// and only where the display goes dark.
+// The night screen (designer docs/2026-12-06-night-screen.md): «Idle after»,
+// «Then», «Idle brightness», «On wake», in that order on the page.
+void test_display_night_screen() {
+  DisplayForm f;
+  f.screenIds = {"s1", "s2"};
+  f.screenNames = {"Home", "Nacht"};
+  // Nothing chosen: «Display off» and «Last screen», as every device did.
+  auto items = layoutDisplay(f, 800, 480, false);
+  TEST_ASSERT_EQUAL_STRING("15 s", find(items, "Idle after")->detail.c_str());
+  TEST_ASSERT_EQUAL_STRING("Display off", find(items, "Then")->detail.c_str());
+  TEST_ASSERT_EQUAL_STRING("Last screen", find(items, "On wake")->detail.c_str());
+  TEST_ASSERT_EQUAL(0, find(items, "Idle after")->index);
+  TEST_ASSERT_EQUAL(4, find(items, "Then")->index);
+  TEST_ASSERT_EQUAL(1, find(items, "On wake")->index);
+  TEST_ASSERT_TRUE(find(items, "Idle after")->y < find(items, "Then")->y);
+  TEST_ASSERT_TRUE(find(items, "Then")->y < find(items, "On wake")->y);
+  // No brightness without a night screen, even where the light dims.
+  f.dims = true;
+  TEST_ASSERT_NULL(find(layoutDisplay(f, 480, 480, false), "Idle brightness"));
+
+  // «Then» steps Display off, each screen, Display off.
+  nextChoice(f, 4);
+  TEST_ASSERT_EQUAL_STRING("s1", f.nightScreenId.c_str());
+  nextChoice(f, 4);
+  TEST_ASSERT_EQUAL_STRING("s2", f.nightScreenId.c_str());
+  for (const Screen& sc : SCREENS) {
+    items = layoutDisplay(f, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    TEST_ASSERT_EQUAL_STRING("Nacht", find(items, "Then")->detail.c_str());
+    const Item* bright = find(items, "Idle brightness");
+    TEST_ASSERT_NOT_NULL(bright);
+    TEST_ASSERT_EQUAL(5, bright->index);
+    TEST_ASSERT_EQUAL_STRING("25 %", bright->detail.c_str());
+    TEST_ASSERT_TRUE(find(items, "Then")->y < bright->y && bright->y < find(items, "On wake")->y);
+  }
+  // A light that knows only on and off (4.3B, 7"), or none (PaperS3): no row.
+  f.dims = false;
+  TEST_ASSERT_NULL(find(layoutDisplay(f, 800, 480, false), "Idle brightness"));
+  f.dims = true;
+  nextChoice(f, 4);
+  TEST_ASSERT_EQUAL_STRING("", f.nightScreenId.c_str());
+
+  // «Idle brightness» steps 10, 25, 50, 100.
+  f.nightScreenId = "s2";
+  nextChoice(f, 5);
+  TEST_ASSERT_EQUAL(50, f.idleBrightness);
+  nextChoice(f, 5);
+  TEST_ASSERT_EQUAL(100, f.idleBrightness);
+  nextChoice(f, 5);
+  TEST_ASSERT_EQUAL(10, f.idleBrightness);
+  TEST_ASSERT_EQUAL_STRING("10 %", find(layoutDisplay(f, 480, 480, false), "Idle brightness")->detail.c_str());
+
+  // «Never» idles never: no «Then», no brightness; «On wake» stays (boot).
+  f.displayOffSeconds = 0;
+  items = layoutDisplay(f, 480, 480, false);
+  TEST_ASSERT_NULL(find(items, "Then"));
+  TEST_ASSERT_NULL(find(items, "Idle brightness"));
+  TEST_ASSERT_NOT_NULL(find(items, "On wake"));
+}
+
+// A screen the project no longer has: the fallback is shown, the id stays.
+void test_display_missing_screen() {
+  DisplayForm f;
+  f.dims = true;
+  f.screenIds = {"s1"};
+  f.screenNames = {"Home"};
+  f.nightScreenId = "gone";
+  f.idleScreenId = "gone too";
+  const auto items = layoutDisplay(f, 480, 480, false);
+  TEST_ASSERT_EQUAL_STRING("Display off", find(items, "Then")->detail.c_str());
+  TEST_ASSERT_EQUAL_STRING("Last screen", find(items, "On wake")->detail.c_str());
+  TEST_ASSERT_NULL(find(items, "Idle brightness"));
+  TEST_ASSERT_EQUAL_STRING("gone", f.nightScreenId.c_str());
+  // A tap from a missing screen goes to the first.
+  nextChoice(f, 4);
+  TEST_ASSERT_EQUAL_STRING("s1", f.nightScreenId.c_str());
+  TEST_ASSERT_TRUE(nightScreenShown(f));
+}
+
+// «Wake mode» and «Test wake-up» (#86): only on a board that offers them.
 void test_display_wake_mode() {
   DisplayForm f;
   for (const Screen& sc : SCREENS) {
@@ -436,8 +510,12 @@ void test_display_wake_mode() {
   nextChoice(f, 3);
   TEST_ASSERT_TRUE(f.wakeMode == WakeMode::Normal);
 
-  f.goesDark = false;
-  TEST_ASSERT_NULL(find(layoutDisplay(f, 960, 540, false), "Wake mode"));
+  // The fullest page: a 4" with a night screen at its brightness.
+  f.dims = true;
+  f.nightScreenId = "s1";
+  const auto full = layoutDisplay(f, 480, 480, false);
+  checkLayout(full, Screen{480, 480, false});
+  TEST_ASSERT_TRUE(find(full, "Test wake-up")->y >= find(full, "Wake mode")->y + find(full, "Wake mode")->h);
 }
 
 // --- The PIN pad
@@ -677,6 +755,8 @@ int main(int, char**) {
   RUN_TEST(test_mqtt_form);
   RUN_TEST(test_display_choices);
   RUN_TEST(test_display_wake_mode);
+  RUN_TEST(test_display_night_screen);
+  RUN_TEST(test_display_missing_screen);
   RUN_TEST(test_pin_right_and_wrong);
   RUN_TEST(test_pin_locks_for_a_minute_after_three_wrong);
   RUN_TEST(test_pin_pad_layout);

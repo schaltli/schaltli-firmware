@@ -9,6 +9,8 @@ namespace {
 const char* NS_DEVICE = "device";
 const char* KEY_DISPLAY_OFF = "dispOffS";  // NVS keys are capped at 15 chars
 const char* KEY_IDLE_SCREEN = "idleScrId";
+const char* KEY_NIGHT_SCREEN = "idleShowId";
+const char* KEY_IDLE_BRIGHT = "idleBright";
 const char* KEY_TEST_ON = "testOn";
 const char* KEY_TEST_PASSWORD = "testPw";
 const char* KEY_KEYBOARD = "keyboard";
@@ -71,6 +73,48 @@ bool setIdleScreenId(const String& id) {
   // getString's default already reads back as empty.
   const bool ok = id.isEmpty() ? (prefs.remove(KEY_IDLE_SCREEN) || !prefs.isKey(KEY_IDLE_SCREEN))
                                : (prefs.putString(KEY_IDLE_SCREEN, id) > 0);
+  prefs.end();
+  return ok;
+}
+
+String nightScreenId() {
+  Preferences prefs;
+  if (!prefs.begin(NS_DEVICE, true)) return String();
+  const String value = prefs.getString(KEY_NIGHT_SCREEN, String());
+  prefs.end();
+  return value;
+}
+
+bool setNightScreenId(const String& id) {
+  if (id.length() > MAX_IDLE_SCREEN_ID_LENGTH) return false;
+  Preferences prefs;
+  if (!prefs.begin(NS_DEVICE, false)) return false;
+  // As setIdleScreenId: empty removes the key.
+  const bool ok = id.isEmpty() ? (prefs.remove(KEY_NIGHT_SCREEN) || !prefs.isKey(KEY_NIGHT_SCREEN))
+                               : (prefs.putString(KEY_NIGHT_SCREEN, id) > 0);
+  prefs.end();
+  return ok;
+}
+
+static bool isIdleBrightnessStep(uint8_t percent) {
+  for (uint8_t i = 0; i < IDLE_BRIGHTNESS_STEP_COUNT; i++)
+    if (IDLE_BRIGHTNESS_STEPS[i] == percent) return true;
+  return false;
+}
+
+uint8_t idleBrightness() {
+  Preferences prefs;
+  if (!prefs.begin(NS_DEVICE, true)) return DEFAULT_IDLE_BRIGHTNESS;
+  const uint8_t value = prefs.getUChar(KEY_IDLE_BRIGHT, DEFAULT_IDLE_BRIGHTNESS);
+  prefs.end();
+  return isIdleBrightnessStep(value) ? value : DEFAULT_IDLE_BRIGHTNESS;
+}
+
+bool setIdleBrightness(uint8_t percent) {
+  if (!isIdleBrightnessStep(percent)) return false;
+  Preferences prefs;
+  if (!prefs.begin(NS_DEVICE, false)) return false;
+  const bool ok = prefs.putUChar(KEY_IDLE_BRIGHT, percent) > 0;
   prefs.end();
   return ok;
 }
