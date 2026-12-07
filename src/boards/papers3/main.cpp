@@ -16,6 +16,7 @@
 // for when to draw.
 
 #include "../../ChartFeed.h"
+#include "../../WiFiStation.h"
 #include "project/NavigatorLayout.h"
 #include "project/ScreenGraphProject.h"
 #include <Arduino.h>
@@ -1488,7 +1489,7 @@ static void settingsClose(const char *why)
 
 static void wifiStartScan()
 {
-  if (WiFi.getMode() == WIFI_OFF) WiFi.mode(WIFI_STA);
+  if (WiFi.getMode() == WIFI_OFF) wifiStation();
   WiFi.scanDelete();
   WiFi.scanNetworks(true, false);
   wifiPage.scanning = true;
@@ -1933,7 +1934,7 @@ static void setupNetworking()
     // No access point any more (decision 1): the device settings show «Not
     // set up» and set it up. The radio on, for their scan.
     Serial.println("[wifi] no credentials - the device settings show it");
-    WiFi.mode(WIFI_STA);
+    wifiStation();
   }
   else
   {

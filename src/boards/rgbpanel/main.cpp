@@ -65,6 +65,7 @@
 // sources agree; nothing here is inferred from the 1.8" knob port, which is
 // the mistake that produced four hardware bugs on the last one.
 #include "../../project/InstrumentMotion.h"
+#include "../../WiFiStation.h"
 #include "../../ChartFeed.h"
 #include "project/NavigatorLayout.h"
 #include "project/PinchDetector.h"
@@ -1362,7 +1363,7 @@ static void drawSettings()
 static void wifiStartScan()
 {
   // With no credentials the radio was never started.
-  if (WiFi.getMode() == WIFI_OFF) WiFi.mode(WIFI_STA);
+  if (WiFi.getMode() == WIFI_OFF) wifiStation();
   WiFi.scanDelete();
   WiFi.scanNetworks(true, false);
   wifiPage.scanning = true;
@@ -1877,7 +1878,7 @@ static void setupNetworking()
     // server below opens a socket, and lwIP asserts on one opened before
     // its stack exists - a boot loop on a board with no WiFi (2026-11-27).
     // The settings' scan needs station mode anyway.
-    WiFi.mode(WIFI_STA);
+    wifiStation();
     settingsOpen = true;
     settingsAuto = true;
     settingsPage = settingsFirstPage();

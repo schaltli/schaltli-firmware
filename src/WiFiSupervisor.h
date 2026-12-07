@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include "WiFiStation.h"
 #include <WiFi.h>
 #include <esp_netif.h>
 
@@ -36,7 +37,7 @@ public:
     // commands.md, #87): before the station starts, so its first request
     // already has it.
     if (!hostname_.isEmpty()) WiFi.setHostname(hostname_.c_str());
-    WiFi.mode(WIFI_STA);
+    wifiStation();
     applyHostname();
     WiFi.setSleep(false);
     if (beginAfterMs > 0)

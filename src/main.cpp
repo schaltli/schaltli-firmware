@@ -28,6 +28,7 @@
 // from loop().
 
 #include "project/InstrumentMotion.h"
+#include "WiFiStation.h"
 #include "ChartFeed.h"
 #include <Arduino.h>
 #include <WiFi.h>
@@ -3727,7 +3728,7 @@ static deviceui::Page settingsFirstPage() {
 
 static void wifiStartScan() {
   // With no credentials the radio was never started.
-  if (WiFi.getMode() == WIFI_OFF) WiFi.mode(WIFI_STA);
+  if (WiFi.getMode() == WIFI_OFF) wifiStation();
   WiFi.scanDelete();
   WiFi.scanNetworks(true, false);
   wifiPage.scanning = true;
@@ -4234,7 +4235,7 @@ static void setupWiFi() {
     // asserts on one opened before its stack exists; the scan needs station
     // mode anyway.
     Serial.println("[wifi] no credentials - the device settings show it");
-    WiFi.mode(WIFI_STA);
+    wifiStation();
   } else {
     displayAdapter.showLines({"Connecting", "to WiFi...", creds.ssid});
     uint32_t holdBackMs = 0;
