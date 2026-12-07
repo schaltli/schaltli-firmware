@@ -4,6 +4,7 @@
 #include "BootReport.h"
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+#include <esp_wifi.h>
 #include <mbedtls/base64.h>
 
 void TestInterfaceSwitch::service()
@@ -187,8 +188,17 @@ void TestInterfaceSwitch::run(const String &line)
     // The last reset's reason too: a board that restarted with no network
     // says why only here (2026-12-07, a restart in the middle of a first
     // setup that counted as no crash).
-    Serial.printf("[hil] diag uptime %lu ms, last reset %s, wifi status %d rssi %d ip %s, internal free %u largest %u min %u, psram free %u, tasks %u, hostname %s%s%s\n",
-                  (unsigned long)millis(), BootReport::resetReason(), (int)WiFi.status(), (int)WiFi.RSSI(), WiFi.localIP().toString().c_str(),
+    // The channels the radio searches (WiFiStation.h): 1-13, or 0-0 with
+    // the radio off. A board on 1-11 does not see a router on 12 or 13.
+    wifi_country_t country = {};
+    int firstChannel = 0, lastChannel = 0;
+    if (esp_wifi_get_country(&country) == ESP_OK && country.nchan > 0)
+    {
+      firstChannel = country.schan;
+      lastChannel = country.schan + country.nchan - 1;
+    }
+    Serial.printf("[hil] diag uptime %lu ms, last reset %s, wifi status %d rssi %d ip %s channels %d-%d, internal free %u largest %u min %u, psram free %u, tasks %u, hostname %s%s%s\n",
+                  (unsigned long)millis(), BootReport::resetReason(), (int)WiFi.status(), (int)WiFi.RSSI(), WiFi.localIP().toString().c_str(), firstChannel, lastChannel,
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                   (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
