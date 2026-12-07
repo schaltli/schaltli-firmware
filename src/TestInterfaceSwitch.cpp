@@ -1,8 +1,10 @@
 #include "TestInterfaceSwitch.h"
 #include "WiFiSupervisor.h"
 #include "DeviceSettings.h"
+#include "BootReport.h"
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+#include <mbedtls/base64.h>
 
 void TestInterfaceSwitch::service()
 {
@@ -145,6 +147,22 @@ void TestInterfaceSwitch::run(const String &line)
     Serial.printf("[hil] test interface %s\n", DeviceSettings::testInterfaceOn() ? "on" : "off");
     return;
   }
+  if (line == "hil-snap")
+  {
+    snap(-1, -1);
+    return;
+  }
+  if (line.startsWith("hil-snap-rows "))
+  {
+    long v[2];
+    if (numbersOf(line.substring(14), v, 2) != 2 || v[0] < 0 || v[1] < v[0])
+    {
+      Serial.println("[hil] refused: hil-snap-rows from to");
+      return;
+    }
+    snap((int)v[0], (int)v[1]);
+    return;
+  }
   if (line == "hil-ui")
   {
     const String ui = ui_ ? ui_() : String();
@@ -166,8 +184,11 @@ void TestInterfaceSwitch::run(const String &line)
   }
   if (line == "hil-diag")
   {
-    Serial.printf("[hil] diag uptime %lu ms, wifi status %d rssi %d ip %s, internal free %u largest %u min %u, psram free %u, tasks %u, hostname %s%s%s\n",
-                  (unsigned long)millis(), (int)WiFi.status(), (int)WiFi.RSSI(), WiFi.localIP().toString().c_str(),
+    // The last reset's reason too: a board that restarted with no network
+    // says why only here (2026-12-07, a restart in the middle of a first
+    // setup that counted as no crash).
+    Serial.printf("[hil] diag uptime %lu ms, last reset %s, wifi status %d rssi %d ip %s, internal free %u largest %u min %u, psram free %u, tasks %u, hostname %s%s%s\n",
+                  (unsigned long)millis(), BootReport::resetReason(), (int)WiFi.status(), (int)WiFi.RSSI(), WiFi.localIP().toString().c_str(),
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                   (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
@@ -199,4 +220,122 @@ void TestInterfaceSwitch::run(const String &line)
     delay(200);
     ESP.restart();
   }
+}
+
+// zlib's CRC-32 (reflected, 0xEDB88320), bit by bit: hil-snap's per-row
+// check, which the reader computes with zlib. A ROM routine would do, but
+// whose start and final XOR match zlib's is one more thing to get wrong; a
+// 480 x 480 frame takes some 20 ms this way.
+static uint32_t crc32Of(const uint8_t *data, size_t len)
+{
+  uint32_t crc = 0xFFFFFFFFu;
+  for (size_t i = 0; i < len; i++)
+  {
+    crc ^= data[i];
+    for (int b = 0; b < 8; b++) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+  }
+  return ~crc;
+}
+
+// Writes all of it, but only as much at a time as the USB's send buffer has
+// room for: written past that, the S3's own USB drops bytes - a row at once
+// broke every row, pieces of 256 bytes most of them (2026-12-07). False when
+// no room comes for a second: nobody is reading.
+static bool writeAsRoomComes(const uint8_t *data, size_t len)
+{
+  unsigned long waitingSince = millis();
+  while (len > 0)
+  {
+    const int room = Serial.availableForWrite();
+    if (room <= 0)
+    {
+      if (millis() - waitingSince > 1000) return false;
+      delay(1);
+      continue;
+    }
+    const size_t n = len < (size_t)room ? len : (size_t)room;
+    Serial.write(data, n);
+    data += n;
+    len -= n;
+    waitingSince = millis();
+  }
+  return true;
+}
+
+// hil-snap and hil-snap-rows (TestInterfaceSwitch.h for the lines they
+// answer). hil-snap copies the canvas first, where there is PSRAM for it,
+// and sends from the copy; hil-snap-rows sends rows of that same copy again.
+// Without the copy a row the reader asks for again is drawn anew - and a
+// blinking cursor made every second pass differ, so a frame with a row lost
+// was asked for whole, four times, past «Idle after» (2026-12-07).
+void TestInterfaceSwitch::snap(int from, int to)
+{
+  const bool fresh = from < 0;
+  const ClippedCanvas16 *canvas = frame_ ? frame_() : nullptr;
+  ClippedCanvas16 *c = const_cast<ClippedCanvas16 *>(canvas);
+  const uint16_t *pixels = c ? c->getBuffer() : nullptr;
+  const int w = c ? c->width() : 0, h = c ? c->height() : 0;
+  if (!pixels || w <= 0 || h <= 0)
+  {
+    Serial.println("[hil] snap none");
+    return;
+  }
+  const size_t frameBytes = (size_t)w * h * 2;
+  if (fresh)
+  {
+    if (frozen_ && (frozenW_ != w || frozenH_ != h))
+    {
+      heap_caps_free(frozen_);
+      frozen_ = nullptr;
+    }
+    if (!frozen_) frozen_ = (uint16_t *)heap_caps_malloc(frameBytes, MALLOC_CAP_SPIRAM);
+    if (frozen_)
+    {
+      memcpy(frozen_, pixels, frameBytes);
+      frozenW_ = w;
+      frozenH_ = h;
+    }
+    from = 0;
+    to = h - 1;
+  }
+  // The rows again come from the copy if there is one of this size, else
+  // from the canvas as it is now - which the answer says.
+  const bool fromCopy = frozen_ && frozenW_ == w && frozenH_ == h;
+  const uint16_t *source = fromCopy ? frozen_ : pixels;
+  if (from < 0) from = 0;
+  if (to > h - 1) to = h - 1;
+  const size_t rowBytes = (size_t)w * 2;
+  const size_t textCap = ((rowBytes + 2) / 3) * 4 + 2;
+  uint8_t *row = (uint8_t *)malloc(rowBytes);
+  unsigned char *text = (unsigned char *)malloc(textCap);
+  if (!row || !text)
+  {
+    free(row);
+    free(text);
+    Serial.println("[hil] snap none: out of memory");
+    return;
+  }
+  char line[56];
+  int len = fresh ? snprintf(line, sizeof line, "[hil] snap %d %d %s\n", w, h, fromCopy ? "copy" : "live")
+                  : snprintf(line, sizeof line, "[hil] snap rows %d %d %s\n", from, to, fromCopy ? "copy" : "live");
+  bool reading = writeAsRoomComes((const uint8_t *)line, len);
+  for (int y = from; reading && y <= to; y++)
+  {
+    const uint16_t *src = source + (size_t)y * w;
+    for (int x = 0; x < w; x++)
+    {
+      row[2 * x] = (uint8_t)(src[x] & 0xFF);
+      row[2 * x + 1] = (uint8_t)(src[x] >> 8);
+    }
+    size_t n = 0;
+    mbedtls_base64_encode(text, textCap, &n, row, rowBytes);
+    text[n] = '\n';
+    // What still arrives broken, the row's check catches and the reader
+    // asks again.
+    len = snprintf(line, sizeof line, "[hil] px %d %08lx ", y, (unsigned long)crc32Of(row, rowBytes));
+    reading = writeAsRoomComes((const uint8_t *)line, len) && writeAsRoomComes(text, n + 1);
+  }
+  free(row);
+  free(text);
+  if (reading) Serial.println("[hil] snap end");
 }

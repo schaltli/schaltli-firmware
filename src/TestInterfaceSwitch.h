@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <functional>
+#include "ClippedCanvas16.h"
 
 // The test interface switched over USB (DeviceSettings.h): one line on the
 // serial port, 115200 baud -
@@ -16,6 +17,8 @@
 //   hil-ui              what the device settings show, as JSON (setUi)
 //   hil-turn n          the ring turned n detents, right for n > 0 (setTurn)
 //   hil-press           the ring's key pressed (setPress)
+//   hil-snap            what the screen shows, row by row (setFrame)
+//   hil-snap-rows a b   rows a to b of that same picture again
 //
 // The touch lines need no password and no test interface switched on
 // (designer docs/2026-11-18-device-settings.md, tests): whoever is on USB
@@ -55,6 +58,35 @@ public:
   void setTurn(std::function<void(int detents)> turn) { turn_ = turn; }
   void setPress(std::function<void()> press) { press_ = press; }
 
+  // What hil-snap reads: the canvas being shown, or null when there is none
+  // yet. A function, not the canvas, because a board that swaps canvases
+  // for its transitions would otherwise read the one that just left.
+  //
+  // hil-snap is /snapshot.bmp for a device with no network: how a first
+  // setup is filmed and checked from an erased chip on (designer
+  // docs/video/installation-drehbuch.md, 2026-12-07). No password, as the
+  // touch lines: whoever holds the cable sees the glass anyway. It answers
+  //
+  //   [hil] snap <width> <height> copy|live
+  //   [hil] px <y> <crc32> <row>        one line a row, top first
+  //   [hil] snap end
+  //
+  // where <row> is the row's RGB565 pixels, little-endian, in base64, and
+  // <crc32> the zlib CRC-32 of those bytes in eight hex digits. A line per
+  // row with its own check, because a byte goes missing on the S3's own USB
+  // now and then: the reader keeps the rows whose check holds and asks for
+  // the others with hil-snap-rows, which answers «[hil] snap rows <a> <b>
+  // copy|live», the rows, «[hil] snap end».
+  //
+  // «copy»: hil-snap copied the canvas into PSRAM first and hil-snap-rows
+  // sends from that copy, so rows asked for again belong to the same
+  // picture even if the screen has moved on (a cursor blinks). «live»: no
+  // PSRAM for a copy (the knob), the rows come from the canvas as it is, and
+  // a reader asks for the whole picture again instead. «[hil] snap none»
+  // when there is no canvas. The loop stands still while it is sent, some
+  // three seconds for 480 x 480.
+  void setFrame(std::function<const ClippedCanvas16 *()> frame) { frame_ = frame; }
+
 private:
   void run(const String &line);
   void serviceTouch();
@@ -66,6 +98,10 @@ private:
   std::function<String()> ui_;
   std::function<void(int)> turn_;
   std::function<void()> press_;
+  std::function<const ClippedCanvas16 *()> frame_;
+  void snap(int from, int to);  // from < 0: a new picture, all rows
+  uint16_t *frozen_ = nullptr;  // hil-snap's copy, in PSRAM
+  int frozenW_ = 0, frozenH_ = 0;
   int16_t xs_[MAX_FINGERS] = {0};
   int16_t ys_[MAX_FINGERS] = {0};
   uint8_t fingers_ = 0;        // 0: none down

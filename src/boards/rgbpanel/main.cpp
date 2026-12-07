@@ -737,6 +737,7 @@ static void setupUsbTouch()
   testInterfaceSwitch.setUi([]() -> String {
     return settingsOpen ? String(deviceui::describe(settingsPage, settingsItems).c_str()) : String();
   });
+  testInterfaceSwitch.setFrame([]() -> const ClippedCanvas16 * { return canvas; });
   testInterfaceSwitch.setTouch([](const int16_t *xs, const int16_t *ys, uint8_t n, bool down) {
     if (n > Gt911::MAX_POINTS) n = Gt911::MAX_POINTS;
     for (uint8_t i = 0; i < n; i++) injectXs[i] = xs[i], injectYs[i] = ys[i];

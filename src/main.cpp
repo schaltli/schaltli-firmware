@@ -4208,6 +4208,7 @@ static void setupUsbTouch() {
   testInterfaceSwitch.setUi([]() -> String {
     return settingsOpen ? String(deviceui::describe(settingsPage, settingsItems).c_str()) : String();
   });
+  testInterfaceSwitch.setFrame([]() -> const ClippedCanvas16 * { return canvasPresenter.hasCanvas() ? &canvasPresenter.canvas() : nullptr; });
   testInterfaceSwitch.setTouch([](const int16_t *xs, const int16_t *ys, uint8_t n, bool down) {
     if (down && n > 0) {
       touchX = xs[0];

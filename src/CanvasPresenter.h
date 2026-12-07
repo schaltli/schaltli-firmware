@@ -40,6 +40,8 @@ public:
   // The surface ColorScreenRenderer draws into. Only valid after a
   // successful begin().
   ClippedCanvas16& canvas() { return *canvas_; }
+  // Whether begin() has allocated it; canvas() is only valid then.
+  bool hasCanvas() const { return canvas_ != nullptr; }
 
   // Tells LVGL the buffer changed, so the next lv_timer_handler() flushes
   // it. Call once after a full screen render completes, mirroring the M5
