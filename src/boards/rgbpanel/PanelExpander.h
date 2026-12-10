@@ -29,6 +29,15 @@ public:
   // releases it.
   virtual bool setTouchReset(bool released) = 0;
 
+  // Whether the expander owns the panel's reset line (the 4.3B's and the
+  // 7"'s LCD_RST, #94).
+  virtual bool hasPanelReset() const { return false; }
+  // The panel dark and reset: the backlight (on the 4.3B also the panel's
+  // DISP) off, the reset line pulsed, the time the panel wants before DISP
+  // comes up again waited out. The caller restarts the RGB output and
+  // lights the panel. False when there is no line or the chip did not answer.
+  virtual bool resetPanel() { return false; }
+
   // The chip's name, for serial lines.
   virtual const char *name() const = 0;
 };

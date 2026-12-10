@@ -73,6 +73,23 @@ public:
 
   bool setBacklight(bool on) override { return write(EXIO_LCD_BL, on); }
   bool setTouchReset(bool released) override { return write(EXIO_TP_RST, released); }
+
+  // The ST7262's power-on order (ST7262E43 V0.1, 11.1 and 9.3.1, #94):
+  // GRB (our LCD_RST) low for at least 10 us, typically 50, and DISP high
+  // no sooner than 10 ms after GRB went high. EXIO2 is DISP and the
+  // backlight at once, so it goes low first and stays low; the caller
+  // raises it after restarting the RGB output. begin() raises both lines
+  // in one write, which is what this puts right at boot.
+  bool hasPanelReset() const override { return true; }
+  bool resetPanel() override
+  {
+    bool ok = write(EXIO_LCD_BL, false);
+    ok = write(EXIO_LCD_RST, false) && ok;
+    delay(1);   // tRSTW: 10 us minimum
+    ok = write(EXIO_LCD_RST, true) && ok;
+    delay(20);  // T1: 10 ms minimum, GRB high to DISP high
+    return ok;
+  }
   const char *name() const override { return "CH422G"; }
 
   uint8_t state() const { return ioState_; }

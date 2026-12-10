@@ -91,8 +91,13 @@ static const RgbPanel::Timing PANEL_TIMING = {
     HSYNC_PULSE_WIDTH, HSYNC_BACK_PORCH, HSYNC_FRONT_PORCH,
     VSYNC_PULSE_WIDTH, VSYNC_BACK_PORCH, VSYNC_FRONT_PORCH};
 
-// No panel reset line on this board - LCD_RST is on the expander and the
-// panel comes up without it, as Waveshare's own example also assumes.
+// The panel's reset line is EXIO3 LCD_RST on the expander (Ch422g.h). It
+// was never pulsed until #94: the panel came up all the same, as Waveshare's
+// own example assumes, but one board in #86 showed the ST7262's colour
+// cycle after every wake that switched DISP off, and only a power cycle
+// cleared it. Now main.cpp pulses it once the expander is up at boot and at
+// every wake from dark (PanelExpander::resetPanel), in the order the
+// ST7262E43 datasheet gives, and restarts the RGB output after it.
 
 // The CH422G owns the backlight and both reset lines (Ch422g.h).
 using BoardExpander = Ch422g;

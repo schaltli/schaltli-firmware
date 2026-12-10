@@ -27,4 +27,7 @@
 // forum 2558 #25).
 #define CH422G_IO_AT_START (0xFF & ~(1u << 5))
 
+// The panel reset at boot and wake (#94) comes with the 4.3B's profile: the
+// 7"'s CH422G has LCD_RST on EXIO3 as well, and its panel is an ST7262 too.
+
 #include "../waveshare4v3b/BoardProfile.h"

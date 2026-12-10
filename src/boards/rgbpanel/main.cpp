@@ -467,12 +467,40 @@ static keyboard::State nameKeys;
 static std::string nameRefusal;
 static void publishHelloNow();
 
+// The panel's reset line, where the expander owns one (#94): pulsed at boot
+// and at every wake from a dark that dropped the backlight, counted for
+// /api/debug (hil/waveshare4v3b/wake-cycles.js reads it).
+static uint32_t panelResets = 0;
+static uint32_t panelResetFailures = 0;
+static bool lastPanelResetOk = true;
+// The backlight went off with the display - on the 4.3B and the 7" the
+// panel's DISP with it - so the wake owes the panel a reset.
+static bool panelDispDropped = false;
+
+// The panel reset, then the RGB output restarted, in the datasheet's order:
+// GRB, then the display signal, then DISP - the caller lights the panel.
+static void resetPanelLine(const char *why)
+{
+  if (!expander.hasPanelReset()) return;
+  const bool reset = expander.resetPanel();
+  const bool restarted = panel.restartOutput();
+  panelResets++;
+  lastPanelResetOk = reset && restarted;
+  if (!lastPanelResetOk) panelResetFailures++;
+  Serial.printf("[display] panel reset (%s): line %s, rgb output %s\n", why, reset ? "ok" : "FAILED",
+                restarted ? "restarted" : "FAILED");
+}
+
 // Dark in the wake mode chosen: the backlight off - on the 4.3B the panel's
 // enable with it - or, «Keep backlight», black on a lit panel.
 static void panelGoDark()
 {
   if (wakeMode == deviceui::WakeMode::KeepBacklight) panel.mute();
-  else expander.setBacklight(false);
+  else
+  {
+    expander.setBacklight(false);
+    panelDispDropped = true;
+  }
 }
 
 // mayRestart false: lit the plain way even in «System restart» - a
@@ -491,6 +519,14 @@ static void panelLitAgain(bool mayRestart)
     ESP.restart();
   }
   panel.unmute();
+  // DISP went off with the backlight: the panel reset before it comes up
+  // again (#94) - one board in #86 showed the ST7262's colour cycle after
+  // such a wake until a power cycle, which this is the nearest thing to.
+  if (panelDispDropped)
+  {
+    panelDispDropped = false;
+    resetPanelLine("wake");
+  }
   expander.setBrightness(naming.level());
   if (wakeMode == deviceui::WakeMode::PanelRestart)
   {
@@ -2168,6 +2204,10 @@ static void setupNetworking()
            ", then \"" + nightScreenId + "\" at " + String(idleBrightness) + " %, screen " + String(currentScreen) + "\n";
     out += "  wake mode " + String(deviceui::wakeModeLabel(wakeMode)) + (wakeTestUntilMs ? ", wake test dark" : "") +
            (panel.muted() ? ", panel muted" : "") + "\n";
+    out += expander.hasPanelReset()
+               ? "  panel reset " + String(panelResets) + ", failed " + String(panelResetFailures) + ", last " +
+                     (lastPanelResetOk ? "ok" : "FAILED") + "\n"
+               : String("  no panel reset line\n");
     out += swipe.report();
     out += "  contacts " + String(contactCount) + ", of them missed " + String(missedContacts) +
            " (most samples in a missed one " + String(missedMaxSamples) + ", widest dx " +
@@ -2636,6 +2676,14 @@ void setup()
   panel.fill(0x0000);
 
   if (!EXPANDER_BEFORE_PANEL) startExpander();
+  // The expander's begin() raised the panel's reset line and DISP in one
+  // write, where the ST7262 wants 10 ms between them (#94): reset it
+  // properly once, now that the RGB output runs, and light it.
+  if (expander.hasPanelReset())
+  {
+    resetPanelLine("boot");
+    expander.setBacklight(true);
+  }
   hardwareText = hardwareLine();
   if (!touch.begin(expander, TP_INT))
   {
