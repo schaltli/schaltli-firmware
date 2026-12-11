@@ -118,10 +118,11 @@ public:
   // For a test reading the glass mid-gesture (/panel.bmp), not for drawing.
   const uint16_t *front() const { return count_ < 2 ? fb_[0] : fb_[(backIndex_ + count_ - 1) % count_]; }
 
-  // Changes the pixel clock live - a diagnostic, not a setting; a restart
-  // goes back to PCLK_HZ. Exists because the parallel bus's emissions slow
-  // this board's own WiFi and which clock is kindest depends on the channel
-  // (?set=pclk=<hz>, 2026-09-14). 8 MHz showed no picture at all on the 4.3B.
+  // Changes the pixel clock live. Exists because the parallel bus's emissions
+  // slow this board's own WiFi and which clock is kindest depends on the
+  // channel (?set=pclk=<hz>, 2026-09-14; a restart goes back to the setting);
+  // since #94 also for the 4.3B's «Pixel clock» on the Display page. 8 MHz
+  // showed no picture at all on the 4.3B.
   bool setPixelClock(uint32_t hz)
   {
     return handle_ && esp_lcd_rgb_panel_set_pclk(handle_, hz) == ESP_OK;

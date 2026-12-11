@@ -25,6 +25,7 @@ inline String currentJson(const String& screensJson) {
   doc["nightScreenId"] = DeviceSettings::nightScreenId();    // «Then»
   doc["idleBrightness"] = DeviceSettings::idleBrightness();  // «Idle brightness»
   doc["wakeMode"] = DeviceSettings::wakeMode();
+  doc["pixelClockMHz"] = DeviceSettings::pixelClockMHz();  // 0: the board's own
   // Empty when none is stored: the page then sends the browser's languages.
   doc["keyboardLayout"] = DeviceSettings::keyboardLayout();
   doc["screens"] = serialized(screensJson.isEmpty() ? String("[]") : screensJson);
@@ -106,6 +107,18 @@ inline bool save(WebServer& server, String& messageOut) {
     if (messageOut.isEmpty()) messageOut = "Saved";
   }
 
+  // «Pixel clock» (#94): 0 for the board's own. Read only by a board that
+  // offers it (the 4.3B), as wakeMode is read only by the RGB boards.
+  if (server.hasArg("pixelClockMHz")) {
+    const long value = server.arg("pixelClockMHz").toInt();
+    if (value < 0 || value > 255 || !DeviceSettings::setPixelClockMHz((uint8_t)value)) {
+      messageOut = "Unknown pixel clock - expected 0, 12, 14 or 16";
+      return false;
+    }
+    touchedAnything = true;
+    if (messageOut.isEmpty()) messageOut = "Saved";
+  }
+
   // The browser's languages, sent by the page when no layout is stored:
   // the first that maps becomes the layout. Never over a stored one.
   if (server.hasArg("browserLanguages")) {
@@ -130,7 +143,7 @@ inline bool save(WebServer& server, String& messageOut) {
     // Not a silent success: a request naming no known field is a caller
     // bug, and answering "Saved" to it would hide the typo it almost
     // certainly is.
-    messageOut = "Nothing to save - expected displayOffAfterSeconds, nightScreenId, idleBrightness, idleScreenId, wakeMode or keyboardLayout";
+    messageOut = "Nothing to save - expected displayOffAfterSeconds, nightScreenId, idleBrightness, idleScreenId, wakeMode, pixelClockMHz or keyboardLayout";
     return false;
   }
   return true;

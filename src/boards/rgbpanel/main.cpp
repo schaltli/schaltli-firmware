@@ -246,6 +246,16 @@ static bool contactOnlyWoke = false;
 // How the display goes dark and comes back (deviceui::WakeMode, #86), cached
 // from NVS with the timer.
 static deviceui::WakeMode wakeMode = deviceui::WakeMode::Normal;
+
+// «Pixel clock» (#94): the 4.3B's panel clock in Hz, the board's own
+// (PCLK_HZ) unless the Display page chose another. Read at boot for
+// panel.begin() and switched live when the choice changes.
+static uint32_t chosenPixelClockHz()
+{
+  const uint8_t mhz = OFFERS_PIXEL_CLOCK ? DeviceSettings::pixelClockMHz() : 0;
+  return mhz ? (uint32_t)mhz * 1000000UL : (uint32_t)PCLK_HZ;
+}
+static uint32_t pixelClockHz = PCLK_HZ;
 // «Test wake-up» on the Display page: dark until then, 0 when no test runs.
 static uint32_t wakeTestUntilMs = 0;
 static const uint32_t WAKE_TEST_DARK_MS = 3000;
@@ -1008,6 +1018,13 @@ static void applyDeviceSettings()
   nightScreenId = DeviceSettings::nightScreenId();
   idleBrightness = DeviceSettings::idleBrightness();
   wakeMode = (deviceui::WakeMode)DeviceSettings::wakeMode();
+  const uint32_t clockHz = chosenPixelClockHz();
+  if (clockHz != pixelClockHz)
+  {
+    const bool ok = panel.setPixelClock(clockHz);
+    Serial.printf("[display] pixel clock %u -> %u Hz: %s\n", (unsigned)pixelClockHz, (unsigned)clockHz, ok ? "ok" : "refused");
+    if (ok) pixelClockHz = clockHz;
+  }
   idleState.configure(idleConfig());
   lastHumanInputMs = millis();
   applyIdleStep(idleState.displayOn(millis(), currentScreen));
@@ -1595,6 +1612,9 @@ static void displayOpen()
   keyboard::parseLayout(DeviceSettings::keyboardLayoutOrDefault().c_str(), displayForm.layout);
   displayForm.offersWakeMode = true;
   displayForm.wakeMode = (deviceui::WakeMode)DeviceSettings::wakeMode();
+  displayForm.offersPixelClock = OFFERS_PIXEL_CLOCK;
+  displayForm.pixelClockMHz = (uint8_t)(chosenPixelClockHz() / 1000000UL);
+  displayForm.recommendedPixelClockMHz = (uint8_t)(PCLK_HZ / 1000000L);
   if (projectLoader.isLoaded())
   {
     for (const auto &screen : projectLoader.getProject().screens)
@@ -1615,6 +1635,9 @@ static void displayChoose(int index)
   if (index == 3) DeviceSettings::setWakeMode((uint8_t)displayForm.wakeMode);
   if (index == 4) DeviceSettings::setNightScreenId(displayForm.nightScreenId.c_str());
   if (index == 5) DeviceSettings::setIdleBrightness(displayForm.idleBrightness);
+  // The board's own clock is stored as none, so a later default is followed.
+  if (index == 6)
+    DeviceSettings::setPixelClockMHz(displayForm.pixelClockMHz == displayForm.recommendedPixelClockMHz ? 0 : displayForm.pixelClockMHz);
   applyDeviceSettings();
 }
 
@@ -2132,7 +2155,9 @@ static void setupNetworking()
       if (setArg.startsWith("pclk="))
       {
         const uint32_t hz = (uint32_t)setArg.substring(5).toInt();
-        out += "pixel clock -> " + String(hz) + " Hz: " + (panel.setPixelClock(hz) ? "ok" : "refused") +
+        const bool ok = panel.setPixelClock(hz);
+        if (ok) pixelClockHz = hz;
+        out += "pixel clock -> " + String(hz) + " Hz: " + (ok ? "ok" : "refused") +
                " (" + String(PCLK_HZ) + " is this build's default; 8000000 showed no picture)\n";
       }
       if (setArg == "tasks=1")
@@ -2204,6 +2229,9 @@ static void setupNetworking()
            ", then \"" + nightScreenId + "\" at " + String(idleBrightness) + " %, screen " + String(currentScreen) + "\n";
     out += "  wake mode " + String(deviceui::wakeModeLabel(wakeMode)) + (wakeTestUntilMs ? ", wake test dark" : "") +
            (panel.muted() ? ", panel muted" : "") + "\n";
+    // hil/waveshare4v3b/settings-display.js reads this line (#94).
+    out += "  pixel clock " + String(pixelClockHz / 1000000.0f, 1) + " MHz, default " + String(PCLK_HZ / 1000000.0f, 1) +
+           (OFFERS_PIXEL_CLOCK ? ", offered" : ", not offered") + "\n";
     out += expander.hasPanelReset()
                ? "  panel reset " + String(panelResets) + ", failed " + String(panelResetFailures) + ", last " +
                      (lastPanelResetOk ? "ok" : "FAILED") + "\n"
@@ -2666,7 +2694,12 @@ void setup()
   // configuration from it first.
   if (EXPANDER_BEFORE_PANEL && !startExpander()) return;
 
-  if (!panel.begin(PANEL_W, PANEL_H, PANEL_PINS, PANEL_TIMING, BOUNCE_BUFFER_PX))
+  // The clock the Display page chose (#94), the board's own until then.
+  RgbPanel::Timing timing = PANEL_TIMING;
+  pixelClockHz = chosenPixelClockHz();
+  timing.pclkHz = pixelClockHz;
+  Serial.printf(BOARD_LOG "pixel clock %u Hz\n", (unsigned)pixelClockHz);
+  if (!panel.begin(PANEL_W, PANEL_H, PANEL_PINS, timing, BOUNCE_BUFFER_PX))
   {
     // Nothing to draw on if this fails, so the serial line is the only
     // channel left - which is why this build keeps CDC-on-boot enabled.

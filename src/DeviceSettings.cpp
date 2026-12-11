@@ -16,6 +16,7 @@ const char* KEY_TEST_PASSWORD = "testPw";
 const char* KEY_KEYBOARD = "keyboard";
 const char* KEY_DEVICE_NAME = "devname";
 const char* KEY_WAKE_MODE = "wakeMode";
+const char* KEY_PCLK = "pclkMHz";
 }  // namespace
 
 namespace DeviceSettings {
@@ -52,6 +53,27 @@ bool setWakeMode(uint8_t mode) {
   Preferences prefs;
   if (!prefs.begin(NS_DEVICE, false)) return false;
   const bool ok = prefs.putUChar(KEY_WAKE_MODE, mode) > 0;
+  prefs.end();
+  return ok;
+}
+
+uint8_t pixelClockMHz() {
+  Preferences prefs;
+  if (!prefs.begin(NS_DEVICE, true)) return 0;
+  const uint8_t value = prefs.getUChar(KEY_PCLK, 0);
+  prefs.end();
+  for (uint8_t i = 0; i < PIXEL_CLOCK_CHOICE_COUNT; i++)
+    if (PIXEL_CLOCK_CHOICES_MHZ[i] == value) return value;
+  return 0;
+}
+
+bool setPixelClockMHz(uint8_t mhz) {
+  bool known = mhz == 0;
+  for (uint8_t i = 0; i < PIXEL_CLOCK_CHOICE_COUNT; i++) known = known || PIXEL_CLOCK_CHOICES_MHZ[i] == mhz;
+  if (!known) return false;
+  Preferences prefs;
+  if (!prefs.begin(NS_DEVICE, false)) return false;
+  const bool ok = mhz == 0 ? (prefs.remove(KEY_PCLK) || !prefs.isKey(KEY_PCLK)) : (prefs.putUChar(KEY_PCLK, mhz) > 0);
   prefs.end();
   return ok;
 }

@@ -46,6 +46,19 @@ uint8_t wakeMode();
 bool setWakeMode(uint8_t mode);
 static const uint8_t WAKE_MODE_COUNT = 4;
 
+// «Pixel clock» in MHz, the RGB panel's (#94): 0 until chosen, which means
+// the board's own (PCLK_HZ in its BoardProfile.h, 12 on the 4.3B). Offered
+// only where the board profile says so - the 4.3B; a 7" crashed at 12 MHz.
+// One 4.3B in the field shows the ST7262's colour cycle on some starts, and
+// 16 is what Waveshare's example runs; a faster clock slows this board's
+// WiFi, so the choice is the owner's, at the board, not a build of ours.
+// Choosing the board's own value removes the key, so a later firmware with
+// another default is followed.
+uint8_t pixelClockMHz();
+bool setPixelClockMHz(uint8_t mhz);
+static const uint8_t PIXEL_CLOCK_CHOICES_MHZ[] = {12, 14, 16};
+static const uint8_t PIXEL_CLOCK_CHOICE_COUNT = 3;
+
 // The screen the device shows at boot, and the one it returns to when the
 // display goes dark. Empty means neither happens: boot renders screen 0 and
 // blanking leaves whatever was on screen, which is what every device did

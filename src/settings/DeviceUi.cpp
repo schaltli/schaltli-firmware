@@ -712,7 +712,20 @@ void nextChoice(DisplayForm& form, int index) {
     form.layout = form.layout == Layout::DeCH ? Layout::DeDE : form.layout == Layout::DeDE ? Layout::EnUS : Layout::DeCH;
   } else if (index == 3) {
     form.wakeMode = (WakeMode)(((uint8_t)form.wakeMode + 1) % WAKE_MODE_COUNT);
+  } else if (index == 6) {
+    const auto& c = pixelClockChoices();
+    auto it = std::find(c.begin(), c.end(), form.pixelClockMHz);
+    form.pixelClockMHz = (it == c.end() || it + 1 == c.end()) ? c.front() : *(it + 1);
   }
+}
+
+const std::vector<uint8_t>& pixelClockChoices() {
+  static const std::vector<uint8_t> choices = {12, 14, 16};
+  return choices;
+}
+
+std::string pixelClockLabel(uint8_t mhz, uint8_t recommendedMHz) {
+  return std::to_string(mhz) + " MHz" + (mhz == recommendedMHz ? " (recommended)" : "");
 }
 
 const char* wakeModeLabel(WakeMode mode) {
@@ -748,6 +761,7 @@ std::vector<Item> layoutDisplay(const DisplayForm& form, int width, int height, 
   choice(2, "Keyboard", keyboard::layoutName(form.layout));
   if (form.offersWakeMode) {
     choice(3, "Wake mode", wakeModeLabel(form.wakeMode));
+    if (form.offersPixelClock) choice(6, "Pixel clock", pixelClockLabel(form.pixelClockMHz, form.recommendedPixelClockMHz));
     // At the foot, as «Save» is on the MQTT page: the display goes dark for
     // a moment in the mode chosen, and comes back on this page.
     const int bottom = a.y + a.h - row;

@@ -518,6 +518,49 @@ void test_display_wake_mode() {
   TEST_ASSERT_TRUE(find(full, "Test wake-up")->y >= find(full, "Wake mode")->y + find(full, "Wake mode")->h);
 }
 
+// «Pixel clock» (#94): only where the board offers it, the 4.3B; it steps
+// 12, 14, 16 and round, the board's own marked «recommended».
+void test_display_pixel_clock() {
+  DisplayForm f;
+  f.offersWakeMode = true;
+  TEST_ASSERT_NULL(find(layoutDisplay(f, 800, 480, false), "Pixel clock"));
+  f.offersPixelClock = true;
+  f.screenIds = {"s1"};
+  f.screenNames = {"A screen with a long name"};
+  // The 4.3B's fullest page: a night screen, and no dimming (its backlight
+  // is on or off) - every row and «Test wake-up» still on the glass.
+  f.nightScreenId = "s1";
+  const auto items = layoutDisplay(f, 800, 480, false);
+  checkLayout(items, Screen{800, 480, false});
+  const Item* clock = find(items, "Pixel clock");
+  TEST_ASSERT_NOT_NULL(clock);
+  TEST_ASSERT_EQUAL(6, clock->index);
+  TEST_ASSERT_TRUE(clock->action == Action::NextChoice);
+  TEST_ASSERT_EQUAL_STRING("12 MHz (recommended)", clock->detail.c_str());
+  TEST_ASSERT_TRUE(clock->y >= find(items, "Wake mode")->y + find(items, "Wake mode")->h);
+  const Item* test = find(items, "Test wake-up");
+  TEST_ASSERT_TRUE(test->y >= clock->y + clock->h);
+  TEST_ASSERT_TRUE(test->y + test->h <= 480);
+
+  nextChoice(f, 6);
+  TEST_ASSERT_EQUAL(14, f.pixelClockMHz);
+  TEST_ASSERT_EQUAL_STRING("14 MHz", find(layoutDisplay(f, 800, 480, false), "Pixel clock")->detail.c_str());
+  nextChoice(f, 6);
+  TEST_ASSERT_EQUAL(16, f.pixelClockMHz);
+  TEST_ASSERT_EQUAL_STRING("16 MHz", pixelClockLabel(16, 12).c_str());
+  nextChoice(f, 6);
+  TEST_ASSERT_EQUAL(12, f.pixelClockMHz);
+  // A board whose own clock is 16 would say so; a value off the list steps
+  // to the first.
+  TEST_ASSERT_EQUAL_STRING("16 MHz (recommended)", pixelClockLabel(16, 16).c_str());
+  f.pixelClockMHz = 20;
+  nextChoice(f, 6);
+  TEST_ASSERT_EQUAL(12, f.pixelClockMHz);
+  // Other choices leave it alone.
+  nextChoice(f, 3);
+  TEST_ASSERT_EQUAL(12, f.pixelClockMHz);
+}
+
 // --- The PIN pad
 
 static PinOutcome typePin(PinPad& pad, const std::string& digits, uint32_t now) {
@@ -755,6 +798,7 @@ int main(int, char**) {
   RUN_TEST(test_mqtt_form);
   RUN_TEST(test_display_choices);
   RUN_TEST(test_display_wake_mode);
+  RUN_TEST(test_display_pixel_clock);
   RUN_TEST(test_display_night_screen);
   RUN_TEST(test_display_missing_screen);
   RUN_TEST(test_pin_right_and_wrong);

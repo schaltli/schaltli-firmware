@@ -41,6 +41,8 @@ static const int16_t PANEL_H = 480;
 // glass, 2026-10-31), where the 4.3B's panel showed only white.
 // 8 MHz / (520 x 500) = 31 Hz.
 static const int32_t PCLK_HZ = 8 * 1000 * 1000;
+// No «Pixel clock» on the Display page: that is the 4.3B's (#94).
+static const bool OFFERS_PIXEL_CLOCK = false;
 static const uint16_t HSYNC_PULSE_WIDTH = 10;
 static const uint16_t HSYNC_BACK_PORCH = 10;
 static const uint16_t HSYNC_FRONT_PORCH = 20;

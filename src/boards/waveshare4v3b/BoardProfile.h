@@ -46,10 +46,22 @@ static const int16_t PANEL_H = 480;
 //
 // Refresh is 12 MHz / (820 x 500) = 29 Hz, against 39 at 16; a follow-swipe
 // composes at about 14 frames a second on this board either way.
+//
+// Since #94 this is the default and the recommended value, no longer fixed:
+// one 4.3B in the field shows the panel's colour cycle on some starts, and
+// whether its panel wants the faster clock is for its owner to try. The
+// Display page offers «Pixel clock» 12, 14 and 16 MHz
+// (DeviceSettings::pixelClockMHz), used from boot on and switched live.
 #ifndef BOARD_PCLK_HZ
 #define BOARD_PCLK_HZ (12 * 1000 * 1000)
 #endif
 static const int32_t PCLK_HZ = BOARD_PCLK_HZ;
+// Whether the Display page offers «Pixel clock». Not on the 7", which
+// crashed at 12 MHz (waveshare7/BoardProfile.h).
+#ifndef BOARD_OFFERS_PIXEL_CLOCK
+#define BOARD_OFFERS_PIXEL_CLOCK true
+#endif
+static const bool OFFERS_PIXEL_CLOCK = BOARD_OFFERS_PIXEL_CLOCK;
 static const uint16_t HSYNC_PULSE_WIDTH = 4;
 static const uint16_t HSYNC_BACK_PORCH = 8;
 static const uint16_t HSYNC_FRONT_PORCH = 8;

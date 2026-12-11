@@ -250,7 +250,17 @@ struct DisplayForm {
   // and panel the firmware drives itself.
   bool offersWakeMode = false;
   WakeMode wakeMode = WakeMode::Normal;
+  // «Pixel clock» (#94), in MHz: the 4.3B's. One of pixelClockChoices();
+  // the board's own is marked «recommended».
+  bool offersPixelClock = false;
+  uint8_t pixelClockMHz = 12;
+  uint8_t recommendedPixelClockMHz = 12;
 };
+
+// The clocks «Pixel clock» steps through, and how a value reads on the page:
+// «12 MHz (recommended)» for the board's own, «16 MHz» otherwise.
+const std::vector<uint8_t>& pixelClockChoices();
+std::string pixelClockLabel(uint8_t mhz, uint8_t recommendedMHz);
 
 // Whether «Then» names a screen of the project - what the page shows and
 // the device does; a missing one is «Display off».

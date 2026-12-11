@@ -19,6 +19,9 @@
 // 2026-11-17/18). Whether 16 slows this board's WiFi as it did the 4.3B's
 // is not measured; ?set=pclk= is there for that.
 #define BOARD_PCLK_HZ (16 * 1000 * 1000)
+// And so no «Pixel clock» on its Display page (#94): offering 12 there would
+// offer the crash.
+#define BOARD_OFFERS_PIXEL_CLOCK false
 
 // All CH422G lines high at start, as on the 4.3B, except EXIO5 USB_SEL. On
 // the 7" USB_SEL high puts GPIO19/20 on the CAN transceiver (FSUSB42UMX)
