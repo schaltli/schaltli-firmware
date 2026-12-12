@@ -683,6 +683,15 @@ bool installProjectZipFromFile(const String& zipPath, String& errorOut, std::fun
 
   int numFiles = (int)mz_zip_reader_get_num_files(&zip);
   bool success = true;
+  // Progress in bytes, with a fixed share per file for what creating one
+  // costs: counted in files, one large image stood still (designer #95). The
+  // last share is for the files of the old project that go at the end.
+  const int FILE_COST = 8 * 1024;
+  int workTotal = FILE_COST, workDone = 0;
+  for (int i = 0; i < numFiles; i++) {
+    mz_zip_archive_file_stat st;
+    if (mz_zip_reader_file_stat(&zip, i, &st) && !String(st.m_filename).startsWith("_source/")) workTotal += (int)st.m_uncomp_size + FILE_COST;
+  }
   std::set<String> written;
   for (int i = 0; i < numFiles && success; i++) {
     mz_zip_archive_file_stat file_stat;
@@ -747,6 +756,7 @@ bool installProjectZipFromFile(const String& zipPath, String& errorOut, std::fun
       crc = mz_crc32(crc, buffer, bytesRead);
       size_t written = outFile.write(buffer, bytesRead);
       totalWritten += written;
+      if (progress) progress(workDone + (int)totalWritten, workTotal);
       if (written != bytesRead) {
         // The filesystem is full (or failing): what was written is short,
         // which the check below reports.
@@ -763,7 +773,8 @@ bool installProjectZipFromFile(const String& zipPath, String& errorOut, std::fun
 
     free(buffer);
     outFile.close();
-    if (progress) progress(i + 1, numFiles);
+    workDone += (int)file_stat.m_uncomp_size + FILE_COST;
+    if (progress) progress(workDone, workTotal);
   }
 
   mz_zip_reader_end(&zip);
@@ -784,6 +795,7 @@ bool installProjectZipFromFile(const String& zipPath, String& errorOut, std::fun
     Serial.printf("[ProjectInstaller] stale files removed at %lu ms\n", (unsigned long)(millis() - t0));
   }
 
+  if (progress) progress(workTotal, workTotal);
   Serial.printf("[ProjectInstaller] installed %d file(s) in %lu ms\n", numFiles, (unsigned long)(millis() - t0));
   return true;
 }

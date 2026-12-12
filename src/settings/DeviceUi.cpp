@@ -193,8 +193,8 @@ int chordHalf(int d, int y0, int y1) {
 // The main page on a round screen (the Knob, the LiliGo; K1): the same
 // items as on a rectangle, stacked down the glass, each as wide as the
 // circle is at its height less a margin - the square inside the circle left
-// a long line cut and the top and bottom empty (2026-11-28). The name stands
-// alone (the IP is in the WiFi entry), the version under it, on two lines
+// a long line cut and the top and bottom empty (2026-11-28). The version on
+// two lines
 // when it is a long one of a build of one's own: the LiliGo's smallest face
 // is 13 px, and neither fitted in one line there. «Restart» and «Close» at
 // the bottom.
@@ -224,11 +224,6 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
     out.push_back(line);
     y += 2 * u;
   }
-  // Tapped (or the ring on it), it opens its keyboard page.
-  Item name = across(ItemKind::Text, Action::EditName, y, u, s.deviceName);
-  name.tone = s.nameTaken ? Tone::Alarm : Tone::Muted;
-  out.push_back(name);
-  y += u;
   if (s.nameTaken) {
     Item taken = across(ItemKind::Text, Action::None, y, u * 3 / 5, NAME_TAKEN_LINE);
     taken.tone = Tone::Alarm;
@@ -269,6 +264,7 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
     Action action;
     Line line;
   } entries[] = {
+      {"Change name", Action::EditName, {s.deviceName, s.nameTaken ? Tone::Alarm : Tone::Muted}},
       {"WiFi", Action::OpenWifi, wifi},
       {"MQTT", Action::OpenMqtt, mqtt},
       {"Display", Action::OpenDisplay, {"", Tone::Muted}},
@@ -313,15 +309,15 @@ std::vector<Item> layoutMain(const Status& s, int width, int height, bool round)
     out.push_back(line);
     y += u;
   }
-  std::string who = s.deviceName;
-  if (!s.ip.empty()) who += (who.empty() ? "" : " - ") + s.ip;
-  if (s.nameTaken) who += std::string(" - ") + NAME_TAKEN_LINE;
-  // Tapped, it opens its keyboard page.
-  Item name = make(ItemKind::Text, Action::EditName, 0, a.x, y, a.w, u, who);
-  name.tone = s.nameTaken ? Tone::Alarm : Tone::Muted;
-  out.push_back(name);
-  y += u;
-  // The hardware and the restarts, smaller than the name: for a photo of a
+  // The name is an entry below, the IP in the WiFi one: as a grey line here
+  // nobody saw that a tap on it changes the name (2026-12-12).
+  if (s.nameTaken) {
+    Item taken = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u, NAME_TAKEN_LINE);
+    taken.tone = Tone::Alarm;
+    out.push_back(taken);
+    y += u;
+  }
+  // The hardware and the restarts, small: for a photo of a
   // fault, not to read.
   for (const std::string* line : {&s.hardware, &s.restarts}) {
     if (line->empty()) continue;
@@ -349,13 +345,14 @@ std::vector<Item> layoutMain(const Status& s, int width, int height, bool round)
     Line line;
   };
   const E entries[] = {
+      {"Change name", Action::EditName, {s.deviceName, s.nameTaken ? Tone::Alarm : Tone::Muted}},
       {"WiFi", Action::OpenWifi, wifi},
       {"MQTT", Action::OpenMqtt, mqtt},
       {"Display", Action::OpenDisplay, {"", Tone::Muted}},
       {"Test pattern", Action::OpenTestPattern, {"", Tone::Muted}},
   };
   const int bottom = a.y + a.h - row;
-  const int entryH = std::max(u, std::min(row, (bottom - u / 2 - y) / 4));
+  const int entryH = std::max(u, std::min(row, (bottom - u / 2 - y) / 5));
   for (const E& e : entries) {
     Item item = make(ItemKind::Entry, e.action, 0, a.x, y, a.w, entryH, e.name);
     item.detail = e.line.text;
@@ -534,6 +531,7 @@ std::vector<Item> layoutKeyboard(const keyboard::State& state, const std::string
   out.push_back(make(ItemKind::Title, Action::None, 0, f.lineX, std::max(0, f.lineY - titleH), f.lineW, titleH, title));
   Item line = make(ItemKind::Text, Action::None, 0, f.lineX, f.lineY, f.lineW, f.lineH,
                    hidden ? std::string(textfield::textLength(state.text), '*') : state.text);
+  line.back = std::min(state.back, textfield::textLength(state.text));
   line.marked = true;  // the line being typed into: drawn as a field, empty or not
   out.push_back(line);
   const auto rects = keyRects(state, width, height, round);
@@ -909,7 +907,41 @@ const Item* itemAt(const std::vector<Item>& items, int px, int py) {
     if (item.action == Action::None) continue;
     if (px >= item.x && px < item.x + item.w && py >= item.y && py < item.y + item.h) return &item;
   }
+  const Item* best = nullptr;
+  long bestDistance = 0;
+  for (const Item& item : items) {
+    if (item.action != Action::KeyPress) continue;
+    const int dx = px < item.x ? item.x - px : std::max(0, px - (item.x + item.w - 1));
+    const int dy = py < item.y ? item.y - py : std::max(0, py - (item.y + item.h - 1));
+    const long d = (long)dx * dx + (long)dy * dy;
+    if (best == nullptr || d < bestDistance) {
+      best = &item;
+      bestDistance = d;
+    }
+  }
+  if (best == nullptr) return nullptr;
+  const long reach = best->h / 2 + 1;
+  return bestDistance <= reach * reach ? best : nullptr;
+}
+
+const Item* typedLine(const std::vector<Item>& items) {
+  for (const Item& item : items)
+    if (item.kind == ItemKind::Text && item.marked) return &item;
   return nullptr;
+}
+
+bool takesCaret(const Item& line, int px, int py) {
+  return px >= line.x && px < line.x + line.w && py >= line.y - line.h / 4 && py < line.y + line.h;
+}
+
+bool actsOnPress(const Item& item) { return item.action == Action::KeyPress; }
+
+std::string logLabel(const Item& item) {
+  return item.action == Action::KeyPress || item.action == Action::PinDigit ? "(a key)" : item.label;
+}
+
+bool typing(Page page) {
+  return page == Page::WifiPassword || page == Page::MqttField || page == Page::Name || page == Page::Pin;
 }
 
 int moveFocus(const std::vector<Item>& items, int focus, int detents) {
@@ -967,7 +999,8 @@ std::string describe(Page page, const std::vector<Item>& items) {
            "\",\"index\":" + std::to_string(it.index) + ",\"label\":\"" + escapeJson(it.label) + "\",\"detail\":\"" +
            escapeJson(it.detail) + "\",\"tone\":\"" + toneName(it.tone) + "\",\"detailTone\":\"" +
            toneName(it.detailTone) + "\",\"marked\":" + (it.marked ? "true" : "false") + ",\"x\":" + std::to_string(it.x) + ",\"y\":" + std::to_string(it.y) +
-           ",\"w\":" + std::to_string(it.w) + ",\"h\":" + std::to_string(it.h) + (it.focused ? ",\"focused\":true}" : "}");
+           ",\"w\":" + std::to_string(it.w) + ",\"h\":" + std::to_string(it.h) +
+           (it.back ? ",\"back\":" + std::to_string(it.back) : std::string()) + (it.focused ? ",\"focused\":true}" : "}");
   }
   out += "]}";
   return out;

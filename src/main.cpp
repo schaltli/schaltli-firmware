@@ -212,6 +212,8 @@ static unsigned long settingsLastDownMs = 0;
 // A lift that must not act: after a touch that only woke the display, the
 // hold that opened them, and the long press that left the test pattern.
 static bool settingsSwallow = false;
+static deviceui::CaretBlink settingsCaret;
+static deviceui::CaretDrag settingsCaretDrag;
 static unsigned long wifiBegunMs = 0;  // 0: no credentials, WiFi never begun
 static unsigned long mqttDownSinceMs = 0;
 static String brokerHost;
@@ -3409,6 +3411,16 @@ static void setupMqtt(const WiFiCredentials &creds) {
   }
   deployManager.setPublishStatusHandler(publishDeployStatus);
   deployManager.setClearTriggerHandler(clearDeployTrigger);
+  // As for a firmware update below: lit, and said.
+  deployManager.setStartHandler([]() {
+    applyIdleStep(idleState.displayOn(millis(), currentScreenIndex));
+    wakeDisplay();
+    displayAdapter.showLines({"Installing project", "do not switch off"});
+  });
+  deployManager.setFailedHandler([]() {
+    if (settingsOpen) drawSettings();
+    else renderScreenIndex(currentScreenIndex);
+  });
   // Subscribed here rather than from the connected callback: connect()
   // replays its own subscription list on every reconnect, so queueing it once
   // up front covers every later connection too.
@@ -3708,6 +3720,7 @@ static void drawSettings() {
   } else {
     panelpainter::drawPage(c, settingsFonts, wantedThemeDark ? panelpainter::dark() : panelpainter::light(),
                            settingsItems, S, S, deviceui::frameBand(S, S, SETTINGS_ROUND));
+    settingsCaret.restart(millis());
   }
   canvasPresenter.present();
   pumpLvgl();
@@ -3931,7 +3944,7 @@ static void displayChoose(int index) {
 
 static void settingsAct(const deviceui::Item &item) {
   const int S = SCREEN_SIZE;
-  Serial.printf("[settings] %s: %s\n", deviceui::pageName(settingsPage), item.label.c_str());
+  Serial.printf("[settings] %s: %s\n", deviceui::pageName(settingsPage), deviceui::logLabel(item).c_str());
   switch (item.action) {
     case deviceui::Action::Restart:
       // A restart is a fresh start: on the project, if there is one.
@@ -4148,8 +4161,33 @@ static void settingsPress() {
     return;
   }
   const deviceui::Item item = settingsItems[settingsFocus];
-  Serial.printf("[settings] press on \"%s\"\n", item.label.c_str());
+  Serial.printf("[settings] press on \"%s\"\n", deviceui::logLabel(item).c_str());
   settingsAct(item);
+}
+
+// The keyboard whose line the open page shows, or nullptr.
+static keyboard::State *settingsKeys() {
+  if (settingsPage == deviceui::Page::WifiPassword) return &wifiKeys;
+  if (settingsPage == deviceui::Page::MqttField) return &mqttKeys;
+  if (settingsPage == deviceui::Page::Name) return &nameKeys;
+  return nullptr;
+}
+
+// The cursor to `back` characters before the end: the line alone is drawn,
+// so it follows a finger.
+static void settingsMoveCaret(int back) {
+  keyboard::State *keys = settingsKeys();
+  if (keys == nullptr) return;
+  settingsCaret.restart(millis());
+  if (keys->back == back) return;
+  keys->back = back;
+  settingsItems = settingsLayoutFocused();
+  settingsDrawn = deviceui::describe(settingsPage, settingsItems);
+  const deviceui::Item *line = deviceui::typedLine(settingsItems);
+  if (line == nullptr) return;
+  panelpainter::drawTypedLine(canvasPresenter.canvas(), settingsFonts,
+                              wantedThemeDark ? panelpainter::dark() : panelpainter::light(), *line, true);
+  canvasPresenter.presentRegion(line->x, line->y, line->x + line->w - 1, line->y + line->h - 1);
 }
 
 // Every pass while the settings are open: the state looked at twice a second
@@ -4170,6 +4208,18 @@ static void settingsLoop() {
     if (deviceui::describe(settingsPage, settingsLayoutFocused()) != settingsDrawn || settingsDrawnDark != wantedThemeDark)
       drawSettings();
   }
+  // The cursor's blink, between two drawings of the page: it alone, so a key
+  // pressed meanwhile waits for nothing.
+  if (!idleAsleep() && settingsCaret.tick(now)) {
+    const deviceui::Item *typed = deviceui::typedLine(settingsItems);
+    if (typed != nullptr) {
+      const panelpainter::Palette palette = wantedThemeDark ? panelpainter::dark() : panelpainter::light();
+      ClippedCanvas16 &c = canvasPresenter.canvas();
+      panelpainter::drawTypedLine(c, settingsFonts, palette, *typed, settingsCaret.on);
+      const panelpainter::Box box = panelpainter::typedGeometry(settingsFonts, *typed).caret;
+      canvasPresenter.presentRegion(box.x, box.y, box.x + box.w - 1, box.y + box.h - 1);
+    }
+  }
   if (finger && !settingsContact) {
     settingsContact = true;
     settingsDownX = settingsLastX;
@@ -4177,10 +4227,30 @@ static void settingsLoop() {
     settingsSwallow = idleAsleep();  // a first touch on a dark display only wakes it
     if (settingsSwallow) idleWakeByTouch();
     lastHumanInputMs = now;
+    // A keyboard's key types as the finger lands; its lift is then nothing.
+    if (!settingsSwallow) {
+      const deviceui::Item *line = deviceui::typedLine(settingsItems);
+      const deviceui::Item *at = deviceui::itemAt(settingsItems, settingsDownX, settingsDownY);
+      if (line != nullptr && settingsKeys() != nullptr && deviceui::takesCaret(*line, settingsDownX, settingsDownY)) {
+        settingsSwallow = true;
+        const int back = panelpainter::caretAt(settingsFonts, *line, settingsDownX);
+        settingsCaretDrag.begin(settingsDownX, back);
+        settingsMoveCaret(back);
+      } else if (at != nullptr && deviceui::actsOnPress(*at)) {
+        settingsSwallow = true;
+        if (settingsFocus >= 0) settingsFocus = (int)(at - settingsItems.data());
+        const deviceui::Item key = *at;  // the page is laid out anew while it acts
+        settingsAct(key);
+      }
+    }
   } else if (finger) {
     lastHumanInputMs = now;
+    const keyboard::State *keys = settingsKeys();
+    if (settingsCaretDrag.active && keys != nullptr)
+      settingsMoveCaret(settingsCaretDrag.at(settingsLastX, textfield::textLength(keys->text)));
   } else if (settingsContact) {
     settingsContact = false;
+    settingsCaretDrag.active = false;
     if (!settingsSwallow) {
       const deviceui::Item *down = deviceui::itemAt(settingsItems, settingsDownX, settingsDownY);
       const deviceui::Item *up = deviceui::itemAt(settingsItems, settingsLastX, settingsLastY);

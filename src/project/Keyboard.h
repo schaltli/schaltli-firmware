@@ -53,7 +53,13 @@ struct State {
   Layer layer = Layer::Lower;
   std::string text;
   textfield::Bounds bounds;
+  // The cursor, as the characters after it: 0 is the end, where a text set
+  // from anywhere starts. Typing and Backspace act there.
+  int back = 0;
 };
+
+// Where the cursor is in `text`, in bytes.
+size_t caretByte(const std::string& text, int back);
 
 enum class Outcome { None, Cancel, Send };
 

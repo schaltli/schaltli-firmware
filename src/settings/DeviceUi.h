@@ -126,6 +126,7 @@ struct Item {
   Tone detailTone = Tone::Muted;
   bool marked = false; // the current network; a live OK; a Text that is the line typed into
   int lines = 1;       // a Text broken over this many lines, each h / lines tall (round screens)
+  int back = 0;        // the line typed into: characters after its cursor
   bool focused = false; // where the ring has moved to (K2): the key or a tap acts on it
 };
 
@@ -324,10 +325,70 @@ struct LongPress {
   bool sample(int fingers, int px, int py, uint32_t now);
 };
 
+// The cursor at the end of the line typed into: it blinks, and stands still
+// for one beat after every key, so it never vanishes under the typing.
+struct CaretBlink {
+  static constexpr uint32_t BEAT_MS = 530;
+  bool on = true;
+  uint32_t since = 0;
+  void restart(uint32_t now) { on = true, since = now; }
+  // True when it changed and has to be drawn.
+  bool tick(uint32_t now) {
+    if (now - since < BEAT_MS) return false;
+    on = !on;
+    since = now;
+    return true;
+  }
+};
+
+// The line typed into, or nullptr on a page without one.
+const Item* typedLine(const std::vector<Item>& items);
+
+// Whether a finger landing at (px, py) takes the cursor: on the line, or up
+// to a quarter of its height above it, short of a tap on the title. Below it the keys' reach begins.
+bool takesCaret(const Item& line, int px, int py);
+
+// A finger on the line: it lands the cursor roughly, then every STEP px
+// along moves it one character - by how far the finger went, not where it
+// is, so it may slide off the line and uncover it.
+struct CaretDrag {
+  static constexpr int STEP = 12;
+  bool active = false;
+  int x = 0;
+  int from = 0;
+  void begin(int px, int back) { active = true, x = px, from = back; }
+  // The characters after the cursor now, of `length`.
+  int at(int px, int length) {
+    const int steps = (px - x) / STEP;
+    int back = from - steps;
+    if (back >= 0 && back <= length) return back;
+    // Past an end: the way back counts from here, not from where it ran to.
+    back = back < 0 ? 0 : length;
+    from = back;
+    x = px;
+    return back;
+  }
+};
+
 // --- Hit testing and description
 
 // The item a tap at (px, py) acts on, or nullptr: only items with an action.
+// Beside a keyboard's key the nearest one counts, up to half a key away, as
+// on the project's keyboard (keyboard::keyAt): on the 4" taps 1 to 10 px off
+// a key were lost, and typing a WiFi password felt stuck (2026-12-12).
 const Item* itemAt(const std::vector<Item>& items, int px, int py);
+
+// A keyboard's key acts when the finger lands; everything else when it lifts
+// on the item it went down on.
+bool actsOnPress(const Item& item);
+
+// What the log may say about an item acted on: its label, but never which
+// key - a password or the PIN would stand in the serial log.
+std::string logLabel(const Item& item);
+
+// Pages where the places touched spell out what is typed: their coordinates
+// stay out of the log as well.
+bool typing(Page page);
 
 // The ring's focus (K2): an index into the page's items, -1 for none.
 // `detents` steps over the items with an action, wrapping round; from none,

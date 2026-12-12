@@ -18,30 +18,19 @@
 // A second, separate thing, recorded here so it is not investigated from
 // scratch again (2026-09-14):
 //
-// During a test run the picture rolls and repeats, like an old television
-// losing sync. It is this panel starting up. A project install ends with a
-// deliberate reboot - TestInterfaceServer.cpp restarts so the new
-// project.json is picked up fresh rather than rebuilt live - and a
-// conformance run installs thirteen times, so the panel is brought up
-// thirteen times, each with a framebuffer that is not yet what anyone
-// intends.
+// While the flash is written the picture rolls and repeats, like an old
+// television losing sync. Measured on the 4.3B on 2026-12-12 (designer #95),
+// four seconds of each: idle, CPU load, PSRAM copies and flash reads filled
+// 117 of 117 frames; flash writes and erases filled none. A write suspends
+// the cache on this chip, so the interrupt that copies the framebuffer into
+// the bounce buffers waits, and the DMA repeats the 20 lines they hold.
 //
-// Caught by uptime rather than by argument. At the moment the flicker was
-// reported the device answered "uptime 122 s", and polling it through the
-// rest of the run showed the same thing repeatedly: 10s, then 97s, 112s,
-// then 5s again - a reboot every couple of minutes, matching the install
-// cadence exactly.
+// The restart at the end of an install shows as well, for a second or two,
+// and until that measurement this note blamed it for everything.
 //
-// This replaces an earlier note here, written the day before, which blamed
-// flash writes suspending the cache and starving the bounce buffer. That is
-// a real mechanism and it may well contribute, but nothing measured it and
-// the reboots explain the whole of what was reported: "only ever during the
-// tests, never in operation" is exactly true of installs, which are the only
-// thing that reboots a running device.
-//
-// Nothing to fix, therefore. A panel coming up looks like a panel coming up.
-// The one case outside a test run is a deploy, which reboots for the same
-// reason and will look the same for a second or two.
+// LCD_RGB_ISR_IRAM_SAFE would not help: the framebuffer is in PSRAM, which
+// cannot be read then either. So whoever writes much shows black for as long
+// (main.cpp, announceThenBlack) - the one picture that holds still.
 
 // Nothing about the writing can fix that. The only fix is to never show a
 // half-written frame: build it in a buffer nobody is looking at, and hand it

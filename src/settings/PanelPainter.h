@@ -69,16 +69,13 @@ inline void drawFrame(ClippedCanvas16& c, int w, int h, int band) {
 
 enum class Align { Left, Center, Right };
 
-// One line of text in the box, the tallest DDF face whose line is at most
-// `fraction` of the box's height, cut at the box's edges. Returns its width.
-inline int drawText(ClippedCanvas16& c, DdfFontStore& fonts, const std::string& text, int x, int y, int w, int h,
-                    float fraction, bool bold, uint16_t color, Align align) {
-  if (text.empty() || w <= 0 || h <= 0) return 0;
-  String id = fonts.faceFor((int)(h * fraction), bold);
+// The face a text of one line is drawn in: the tallest at most `lineH` high,
+// or the next smaller ones until it fits `w`. nullptr without any.
+inline const BdfFont* fitFace(DdfFontStore& fonts, const String& s, int w, int lineH, bool bold, String& id, int& tw) {
+  id = fonts.faceFor(lineH, bold);
   const BdfFont* font = id.length() ? fonts.get(id) : nullptr;
-  if (font == nullptr) return 0;
-  const String s(text.c_str());
-  int tw = font->textWidth(s);
+  if (font == nullptr) return nullptr;
+  tw = font->textWidth(s);
   // Too wide for its box: the next smaller face, until it fits - a device
   // name and IP on the 4"'s 480 px were cut mid-address (2026-11-28). Cut on
   // the right only where even the smallest face is too wide.
@@ -90,6 +87,19 @@ inline int drawText(ClippedCanvas16& c, DdfFontStore& fonts, const std::string& 
     font = next;
     tw = font->textWidth(s);
   }
+  return font;
+}
+
+// One line of text in the box, the tallest DDF face whose line is at most
+// `fraction` of the box's height, cut at the box's edges. Returns its width.
+inline int drawText(ClippedCanvas16& c, DdfFontStore& fonts, const std::string& text, int x, int y, int w, int h,
+                    float fraction, bool bold, uint16_t color, Align align) {
+  if (text.empty() || w <= 0 || h <= 0) return 0;
+  const String s(text.c_str());
+  String id;
+  int tw = 0;
+  const BdfFont* font = fitFace(fonts, s, w, (int)(h * fraction), bold, id, tw);
+  if (font == nullptr) return 0;
   const int line = fonts.lineOf(id);
   const int ascent = fonts.ascentOf(id);
   int bx = x;
@@ -129,6 +139,67 @@ inline void drawRow(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, c
            toneColor(p, it.detailTone), Align::Right);
 }
 
+// The line typed into (deviceui::typedLine): its text and the cursor, which
+// always stays in view - a text longer than the line slides under it.
+struct Box {
+  int x = 0, y = 0, w = 0, h = 0;
+};
+struct TypedLine {
+  const BdfFont* font = nullptr;
+  int left = 0, room = 0;  // the text's window
+  int textX = 0, baseY = 0;
+  Box caret;
+};
+inline TypedLine typedGeometry(DdfFontStore& fonts, const deviceui::Item& it) {
+  TypedLine g;
+  g.caret.w = max(2, it.h / 16);
+  g.caret.h = it.h * 6 / 10;
+  g.caret.y = it.y + (it.h - g.caret.h) / 2;
+  const int pad = it.h / 3;
+  g.left = it.x + pad;
+  g.room = it.w - 2 * pad - g.caret.w - 2;
+  g.textX = g.left;
+  int before = 0;
+  if (!it.label.empty()) {
+    String id;
+    int tw = 0;
+    g.font = fitFace(fonts, String(it.label.c_str()), g.room, (int)(it.h * 0.6f), false, id, tw);
+    if (g.font != nullptr) {
+      before = g.font->textWidth(String(it.label.substr(0, keyboard::caretByte(it.label, it.back)).c_str()));
+      if (tw > g.room) g.textX = g.left - min(tw - g.room, max(0, before - g.room / 2));
+      g.baseY = it.y + (it.h - fonts.lineOf(id)) / 2 + fonts.ascentOf(id);
+    }
+  }
+  // A little after the last character; between two, right on their border.
+  g.caret.x = g.textX + before + (it.back ? 0 : 2);
+  return g;
+}
+inline void drawTypedLine(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, const deviceui::Item& it, bool caretOn) {
+  const int r = max(4, it.h / 5);
+  c.fillRoundRect(it.x, it.y, it.w, it.h, r, p.accent);
+  c.fillRoundRect(it.x + 2, it.y + 2, it.w - 4, it.h - 4, max(2, r - 2), p.background);
+  const TypedLine g = typedGeometry(fonts, it);
+  if (g.font != nullptr) {
+    c.setClip(g.left, it.y, g.room, it.h);
+    g.font->drawText(c, String(it.label.c_str()), (int16_t)g.textX, (int16_t)g.baseY, p.text);
+    c.clearClip();
+  }
+  if (caretOn) c.fillRect(g.caret.x, g.caret.y, g.caret.w, g.caret.h, p.text);
+}
+// The place between two characters nearest to `px`, as the characters after it.
+inline int caretAt(DdfFontStore& fonts, const deviceui::Item& it, int px) {
+  const TypedLine g = typedGeometry(fonts, it);
+  if (g.font == nullptr) return 0;
+  const int n = textfield::textLength(it.label);
+  int best = 0, bestOff = INT32_MAX;
+  for (int back = 0; back <= n; back++) {
+    const int x = g.textX + g.font->textWidth(String(it.label.substr(0, keyboard::caretByte(it.label, back)).c_str()));
+    const int off = abs(px - x);
+    if (off < bestOff) best = back, bestOff = off;
+  }
+  return best;
+}
+
 inline void drawItem(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, const deviceui::Item& it) {
   using deviceui::ItemKind;
   switch (it.kind) {
@@ -137,11 +208,8 @@ inline void drawItem(ClippedCanvas16& c, DdfFontStore& fonts, const Palette& p, 
       break;
     case ItemKind::Text:
       if (it.marked) {
-        // The line typed into: a field, outlined, the text from the left.
-        const int r = max(4, it.h / 5);
-        c.fillRoundRect(it.x, it.y, it.w, it.h, r, p.accent);
-        c.fillRoundRect(it.x + 2, it.y + 2, it.w - 4, it.h - 4, max(2, r - 2), p.background);
-        drawText(c, fonts, it.label, it.x + it.h / 3, it.y, it.w - 2 * (it.h / 3), it.h, 0.6f, false, p.text, Align::Left);
+        // The cursor shown: on paper, which never blinks, it stays so.
+        drawTypedLine(c, fonts, p, it, true);
         break;
       }
       if (it.lines == 2) {

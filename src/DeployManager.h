@@ -53,6 +53,13 @@ public:
   using ClearTriggerFn = std::function<void()>;
   void setClearTriggerHandler(ClearTriggerFn handler) { clearTrigger_ = handler; }
 
+  // The board's "a project is being installed" screen, drawn once before the
+  // first byte is written, and its screen put back after an install that did
+  // not happen - FirmwareUpdater's two handlers, for the same reasons.
+  using ActionFn = std::function<void()>;
+  void setStartHandler(ActionFn handler) { onStart_ = handler; }
+  void setFailedHandler(ActionFn handler) { onFailed_ = handler; }
+
   // Call once a message on schaltli/<clientId>/deploy has been received
   // - parses {deployId, url, crc32} and runs the full download -> verify
   // -> install sequence, publishing status at each step. Must be called
@@ -66,8 +73,12 @@ public:
   void handleDeployMessage(const String& payload);
 
 private:
+  void fail(const String& deployId, const String& error);
+
   PublishStatusFn publishStatus_;
   ClearTriggerFn clearTrigger_;
+  ActionFn onStart_;
+  ActionFn onFailed_;
   bool busy_ = false;
 
   bool downloadToFile(const String& url, const String& destPath, std::function<void(int percent)> onProgress);

@@ -1284,6 +1284,7 @@ static std::string settingsDrawn;
 static uint32_t settingsCheckMs = 0;
 static bool settingsContact = false;
 static bool settingsSwallow = false;
+static deviceui::CaretDrag settingsCaretDrag;
 static int16_t settingsDownX = 0, settingsDownY = 0, settingsLastX = 0, settingsLastY = 0;
 static DdfFontStore settingsFonts;
 static uint16_t *patternBase = nullptr;
@@ -1655,7 +1656,7 @@ static void displayChoose(int index)
 static void settingsAct(const deviceui::Item &item)
 {
   const int W = screenW(), H = screenH();
-  Serial.printf("[settings] %s: %s\n", deviceui::pageName(settingsPage), item.label.c_str());
+  Serial.printf("[settings] %s: %s\n", deviceui::pageName(settingsPage), deviceui::logLabel(item).c_str());
   switch (item.action)
   {
   case deviceui::Action::Restart:
@@ -1846,6 +1847,15 @@ static void testPatternLoop(uint32_t now, bool down, int16_t x, int16_t y)
   patternDrawnMs = now;
 }
 
+// The keyboard whose line the open page shows, or nullptr.
+static keyboard::State *settingsKeys()
+{
+  if (settingsPage == deviceui::Page::WifiPassword) return &wifiKeys;
+  if (settingsPage == deviceui::Page::MqttField) return &mqttKeys;
+  if (settingsPage == deviceui::Page::Name) return &nameKeys;
+  return nullptr;
+}
+
 // Every pass while open, in place of serviceTouch(): the state looked at
 // twice a second and drawn again when what it says changed; a tap acts
 // where it went down and came up on the same item.
@@ -1882,10 +1892,36 @@ static void settingsLoop()
     settingsContact = true;
     settingsDownX = x;
     settingsDownY = y;
+    // A keyboard's key types as the finger lands; its lift is then nothing.
+    if (!settingsSwallow)
+    {
+      const deviceui::Item *line = deviceui::typedLine(settingsItems);
+      const deviceui::Item *at = deviceui::itemAt(settingsItems, settingsDownX, settingsDownY);
+      // The cursor goes with the finger, drawn once it lifts: a redraw takes
+      // this panel a fifth of a second.
+      if (line != nullptr && settingsKeys() != nullptr && deviceui::takesCaret(*line, settingsDownX, settingsDownY))
+      {
+        settingsSwallow = true;
+        settingsCaretDrag.begin(settingsDownX, panelpainter::caretAt(settingsFonts, *line, settingsDownX));
+      }
+      else if (at != nullptr && deviceui::actsOnPress(*at))
+      {
+        settingsSwallow = true;
+        const deviceui::Item key = *at;  // the page is laid out anew while it acts
+        settingsAct(key);
+      }
+    }
   }
   else if (!down && settingsContact)
   {
     settingsContact = false;
+    keyboard::State *keys = settingsKeys();
+    if (settingsCaretDrag.active && keys != nullptr)
+    {
+      keys->back = settingsCaretDrag.at(settingsLastX, textfield::textLength(keys->text));
+      drawSettings();
+    }
+    settingsCaretDrag.active = false;
     if (!settingsSwallow)
     {
       const deviceui::Item *a = deviceui::itemAt(settingsItems, settingsDownX, settingsDownY);
@@ -2120,6 +2156,19 @@ static void setupNetworking()
         protocol.publishDeployStatus(id, state, error, percent);
       });
   deployManager.setClearTriggerHandler([]() { protocol.clearDeployTrigger(); });
+  // One clean paint each, as for a firmware update below.
+  deployManager.setStartHandler([]() {
+    if (displayAdapter) displayAdapter->showLines({"Installing project", "do not switch off"});
+  });
+  deployManager.setFailedHandler([]() {
+    if (settingsOpen)
+    {
+      drawSettings(true);
+      return;
+    }
+    panel.forceFullNext();
+    renderAndPresent("deploy failed");
+  });
 
   // Subscribed up front rather than from the connected callback: connect()
   // replays its subscription list on every reconnect, so queueing it once

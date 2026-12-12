@@ -7,6 +7,7 @@
 
 #include "DeviceInfo.h"
 #include "FirmwareImage.h"
+#include "ProgressThrottle.h"
 
 namespace
 {
@@ -97,8 +98,8 @@ void FirmwareUpdater::run(const String &payload)
 
   busy_ = true;
   Serial.printf("[FirmwareUpdater] update %s from %s\n", updateId.c_str(), url.c_str());
-  if (onStart_) onStart_();
   publishStatus_(updateId, "downloading", "", 0);
+  if (onStart_) onStart_();
 
   HTTPClient http;
   if (!http.begin(url)) return (void)fail(updateId, "Download failed (bad URL)", false);
@@ -136,7 +137,7 @@ void FirmwareUpdater::run(const String &payload)
   WiFiClient *stream = http.getStreamPtr();
   uint8_t buf[4096];
   int written = 0;
-  int lastPercent = -1;
+  ProgressThrottle throttle;
   unsigned long lastDataMs = millis();
   String error;
 
@@ -172,15 +173,8 @@ void FirmwareUpdater::run(const String &payload)
     }
     written += got;
 
-    // Every 10%, like a project deploy - the designer's progress bar cannot
-    // tell the difference, and a burst of publishes is what once silenced
-    // deploy-status altogether (DeployManager.cpp).
-    const int percent = (int)((int64_t)written * 100 / total / 10 * 10);
-    if (percent != lastPercent)
-    {
-      lastPercent = percent;
-      publishStatus_(updateId, "downloading", "", percent);
-    }
+    const int percent = (int)((int64_t)written * 100 / total);
+    if (throttle.due(percent, millis())) publishStatus_(updateId, "downloading", "", percent);
   }
   http.end();
 

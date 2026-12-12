@@ -302,6 +302,8 @@ static DdfFontStore settingsFonts;
 // A lift that must not act: after a touch that only woke the display, and
 // after the long press that left the test pattern.
 static bool settingsSwallow = false;
+static deviceui::CaretBlink settingsCaret;
+static deviceui::CaretDrag settingsCaretDrag;
 // The test pattern without fingers, kept while it is open so a finger that
 // moves costs a copy and its circles, not the whole pattern (PSRAM).
 static uint16_t *patternBase = nullptr;
@@ -1008,6 +1010,26 @@ static void applyIdleStep(const idlestate::Step &s, bool mayRestart = true)
 
 // Asleep: dark or on the night screen - a touch there only wakes.
 static bool idleAsleep() { return idleState.state() != idlestate::State::Awake; }
+// Before anything long is written to the flash - a firmware, a project: says
+// so, then shows black, with the light on, until the restart (designer #95).
+//
+// Black because nothing else holds still: while the flash is written the
+// panel gets no new picture data (RgbPanel.h), and even a picture that never
+// changes rolls. Judged on the 4.3B's glass, 2026-12-12: text and a still
+// two-coloured area flickered, black was quiet. Not the backlight off
+// instead: on the 4.3B that switches the panel off too, and one board does
+// not get its picture back from it (#86). How far it is, the designer shows.
+static void announceThenBlack(const char *what)
+{
+  applyIdleStep(idleState.displayOn(millis(), currentScreen), false);
+  wakeDisplay(false);  // never «System restart» mid-install
+  if (!displayAdapter) return;
+  displayAdapter->showLines({what, "The display goes dark", "Do not switch off"});
+  delay(3000);
+  displayAdapter->clear();
+  delay(100);  // on the glass before the first write
+}
+
 static void idleWakeByTouch() { applyIdleStep(idleState.touch(millis(), currentScreen)); }
 
 // Re-read from NVS so a saved setting takes effect without a restart.
@@ -1406,6 +1428,7 @@ static void drawSettings()
   }
   panelpainter::drawPage(*canvas, settingsFonts, wantedThemeDark ? panelpainter::dark() : panelpainter::light(),
                          settingsItems, PANEL_W, PANEL_H, deviceui::frameBand(PANEL_W, PANEL_H, false));
+  settingsCaret.restart(millis());
   panel.blit(canvas->getBuffer());
   settingsDrawn = deviceui::describe(settingsPage, settingsItems);
   Serial.printf("[settings] drew %s in %u ms\n", deviceui::pageName(settingsPage), (unsigned)((micros() - t0) / 1000));
@@ -1665,7 +1688,7 @@ static void wakeTestEnd()
 
 static void settingsAct(const deviceui::Item &item)
 {
-  lastTap = String("settings ") + deviceui::pageName(settingsPage) + ": " + item.label.c_str();
+  lastTap = String("settings ") + deviceui::pageName(settingsPage) + ": " + deviceui::logLabel(item).c_str();
   Serial.printf("[settings] %s\n", lastTap.c_str());
   switch (item.action)
   {
@@ -1876,6 +1899,32 @@ static void testPatternLoop(unsigned long now)
   patternDrawnMs = now;
 }
 
+// The keyboard whose line the open page shows, or nullptr.
+static keyboard::State *settingsKeys()
+{
+  if (settingsPage == deviceui::Page::WifiPassword) return &wifiKeys;
+  if (settingsPage == deviceui::Page::MqttField) return &mqttKeys;
+  if (settingsPage == deviceui::Page::Name) return &nameKeys;
+  return nullptr;
+}
+
+// The cursor to `back` characters before the end: the line alone is drawn,
+// so it follows a finger.
+static void settingsMoveCaret(int back)
+{
+  keyboard::State *keys = settingsKeys();
+  if (keys == nullptr || !canvas) return;
+  settingsCaret.restart(millis());
+  if (keys->back == back) return;
+  keys->back = back;
+  settingsItems = settingsLayout();
+  settingsDrawn = deviceui::describe(settingsPage, settingsItems);
+  const deviceui::Item *line = deviceui::typedLine(settingsItems);
+  if (line == nullptr) return;
+  panelpainter::drawTypedLine(*canvas, settingsFonts, wantedThemeDark ? panelpainter::dark() : panelpainter::light(), *line, true);
+  panel.blitRegion(canvas->getBuffer(), line->x, line->y, line->w, line->h);
+}
+
 static void settingsLoop()
 {
   const unsigned long now = millis();
@@ -1892,6 +1941,19 @@ static void settingsLoop()
     settingsCheckMs = now;
     if (deviceui::describe(settingsPage, settingsLayout()) != settingsDrawn) drawSettings();
   }
+  // The cursor's blink, between two drawings of the page: it alone, so a key
+  // pressed meanwhile waits for nothing.
+  if (canvas && !displayIsOff && !idleAsleep() && settingsCaret.tick(now))
+  {
+    const deviceui::Item *typed = deviceui::typedLine(settingsItems);
+    if (typed != nullptr)
+    {
+      const panelpainter::Palette palette = wantedThemeDark ? panelpainter::dark() : panelpainter::light();
+      panelpainter::drawTypedLine(*canvas, settingsFonts, palette, *typed, settingsCaret.on);
+      const panelpainter::Box box = panelpainter::typedGeometry(settingsFonts, *typed).caret;
+      panel.blitRegion(canvas->getBuffer(), box.x, box.y, box.w, box.h);
+    }
+  }
   if (fingerDown && !settingsContact)
   {
     settingsContact = true;
@@ -1904,10 +1966,36 @@ static void settingsLoop()
     if (idleAsleep()) idleWakeByTouch();
     else if (displayIsOff) wakeDisplay();
     lastHumanInputMs = now;
+    // A keyboard's key types as the finger lands; its lift is then nothing.
+    if (!settingsSwallow)
+    {
+      const deviceui::Item *line = deviceui::typedLine(settingsItems);
+      const deviceui::Item *at = deviceui::itemAt(settingsItems, settingsDownX, settingsDownY);
+      if (line != nullptr && settingsKeys() != nullptr && deviceui::takesCaret(*line, settingsDownX, settingsDownY))
+      {
+        settingsSwallow = true;
+        const int back = panelpainter::caretAt(settingsFonts, *line, settingsDownX);
+        settingsCaretDrag.begin(settingsDownX, back);
+        settingsMoveCaret(back);
+      }
+      else if (at != nullptr && deviceui::actsOnPress(*at))
+      {
+        settingsSwallow = true;
+        const deviceui::Item key = *at;  // the page is laid out anew while it acts
+        settingsAct(key);
+      }
+    }
+  }
+  else if (fingerDown && settingsCaretDrag.active)
+  {
+    const keyboard::State *keys = settingsKeys();
+    lastHumanInputMs = now;
+    if (keys != nullptr) settingsMoveCaret(settingsCaretDrag.at(touchX, textfield::textLength(keys->text)));
   }
   else if (!fingerDown && settingsContact)
   {
     settingsContact = false;
+    settingsCaretDrag.active = false;
     if (!settingsSwallow)
     {
       const deviceui::Item *down = deviceui::itemAt(settingsItems, settingsDownX, settingsDownY);
@@ -2576,6 +2664,8 @@ static void setupNetworking()
         protocol.publishDeployStatus(id, state, error, percent);
       });
   deployManager.setClearTriggerHandler([]() { protocol.clearDeployTrigger(); });
+  deployManager.setStartHandler([]() { announceThenBlack("Installing project"); });
+  deployManager.setFailedHandler([]() { renderAndPresent("deploy failed"); });
 
   // Subscribed up front rather than from the connected callback: connect()
   // replays its subscription list on every reconnect, so queueing it once
@@ -2609,11 +2699,7 @@ static void setupNetworking()
         protocol.publishDeployStatus(id, state, error, percent);
       });
   firmwareUpdater.setClearTriggerHandler([]() { protocol.clearFirmwareTrigger(); });
-  firmwareUpdater.setStartHandler([]() {
-    applyIdleStep(idleState.displayOn(millis(), currentScreen), false);
-    wakeDisplay(false);  // never «System restart» mid-update
-    if (displayAdapter) displayAdapter->showLines({"Firmware update", "do not switch off"});
-  });
+  firmwareUpdater.setStartHandler([]() { announceThenBlack("Firmware update"); });
   firmwareUpdater.setFailedHandler([]() { renderAndPresent("firmware update failed"); });
   mqttClient.subscribe(protocol.deviceTopic("firmware"));
   // Light or dark for the whole installation - retained, so the broker
@@ -4514,7 +4600,8 @@ void loop()
     // tap that hits nothing leaves no other trace, and whether the touch
     // panel's coordinates are the display's is a question only a finger
     // can ask (hil/touch-corners.js, the 4" on 2026-10-30).
-    if (!fingerDown) Serial.printf("[touch] down %d,%d\n", sampleX, sampleY);
+    const bool typed = settingsOpen && deviceui::typing(settingsPage);
+    if (!fingerDown && !typed) Serial.printf("[touch] down %d,%d\n", sampleX, sampleY);
     fingerDown = true;
     touchX = sampleX;
     touchY = sampleY;
@@ -4522,7 +4609,7 @@ void loop()
   }
   else if (touchStatus == Gt911::Lifted)
   {
-    if (fingerDown) Serial.printf("[touch] up %d,%d\n", touchX, touchY);
+    if (fingerDown && !(settingsOpen && deviceui::typing(settingsPage))) Serial.printf("[touch] up %d,%d\n", touchX, touchY);
     fingerDown = false;
   }
   else if (fingerDown && (millis() - lastTouchReportMs) >= TOUCH_LOST_MS)

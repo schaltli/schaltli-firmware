@@ -107,12 +107,12 @@ std::string lower(const std::string& s) {
   return out;
 }
 
-// Removes the last code point.
-void dropLast(std::string& text) {
-  if (text.empty()) return;
-  size_t i = text.size() - 1;
+// Removes the code point before byte `at`.
+void dropBefore(std::string& text, size_t at) {
+  if (at == 0) return;
+  size_t i = at - 1;
   while (i > 0 && (static_cast<unsigned char>(text[i]) & 0xC0) == 0x80) i--;
-  text.erase(i);
+  text.erase(i, at - i);
 }
 
 }  // namespace
@@ -172,12 +172,21 @@ std::string label(const Key& key) {
   }
 }
 
+size_t caretByte(const std::string& text, int back) {
+  size_t i = text.size();
+  for (; back > 0 && i > 0; back--) {
+    i--;
+    while (i > 0 && (static_cast<unsigned char>(text[i]) & 0xC0) == 0x80) i--;
+  }
+  return i;
+}
+
 Outcome press(State& state, const Key& key) {
   switch (key.kind) {
     case KeyKind::Char:
     case KeyKind::Space: {
       if (textfield::textLength(state.text) >= state.bounds.maxLength) return Outcome::None;
-      state.text += key.kind == KeyKind::Space ? std::string(" ") : key.text;
+      state.text.insert(caretByte(state.text, state.back), key.kind == KeyKind::Space ? std::string(" ") : key.text);
       if (state.layer == Layer::Upper) state.layer = Layer::Lower;
       return Outcome::None;
     }
@@ -191,7 +200,7 @@ Outcome press(State& state, const Key& key) {
       state.layer = Layer::Lower;
       return Outcome::None;
     case KeyKind::Backspace:
-      dropLast(state.text);
+      dropBefore(state.text, caretByte(state.text, state.back));
       return Outcome::None;
     case KeyKind::Cancel:
       return Outcome::Cancel;

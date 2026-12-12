@@ -10,6 +10,7 @@
 #include "miniz.h"
 
 #include "DeviceInfo.h"
+#include "ProgressThrottle.h"
 #include "project/ProjectInstaller.h"
 
 namespace {
@@ -25,6 +26,13 @@ const char* DEPLOY_DOWNLOAD_PATH = "/deploy_download.zip";
 // file's own _source/project.zip entry is the actual editable project
 // (which itself carries _source/ddf.zip) - the thing a recovery request
 // hands back.
+
+// Every way a deploy ends without a restart.
+void DeployManager::fail(const String& deployId, const String& error) {
+  publishStatus_(deployId, "error", error, -1);
+  if (onFailed_) onFailed_();
+  busy_ = false;
+}
 
 void DeployManager::handleDeployMessage(const String& payload) {
   if (!publishStatus_) {
@@ -63,6 +71,7 @@ void DeployManager::handleDeployMessage(const String& payload) {
 
   Serial.printf("[DeployManager] Starting deploy %s from %s\n", deployId.c_str(), url.c_str());
   publishStatus_(deployId, "downloading", "", 0);
+  if (onStart_) onStart_();
 
   if (LittleFS.exists(DEPLOY_DOWNLOAD_PATH)) LittleFS.remove(DEPLOY_DOWNLOAD_PATH);
 
@@ -71,9 +80,8 @@ void DeployManager::handleDeployMessage(const String& payload) {
   });
   if (!downloadOk) {
     Serial.println("[DeployManager] Download failed");
-    publishStatus_(deployId, "error", "Download failed", -1);
+    fail(deployId, "Download failed");
     LittleFS.remove(DEPLOY_DOWNLOAD_PATH);
-    busy_ = false;
     return;
   }
   publishStatus_(deployId, "download_complete", "", 100);
@@ -81,9 +89,8 @@ void DeployManager::handleDeployMessage(const String& payload) {
   publishStatus_(deployId, "verifying", "", -1);
   if (!verifyCrc32(DEPLOY_DOWNLOAD_PATH, expectedCrc32)) {
     Serial.println("[DeployManager] CRC32 mismatch - not touching /PROJECT");
-    publishStatus_(deployId, "error", "Checksum mismatch", -1);
+    fail(deployId, "Checksum mismatch");
     LittleFS.remove(DEPLOY_DOWNLOAD_PATH);
-    busy_ = false;
     return;
   }
 
@@ -104,9 +111,8 @@ void DeployManager::handleDeployMessage(const String& payload) {
   if (uploadedMajor > SYSTEM_GENERATION_MAJOR) {
     Serial.printf("[DeployManager] system generation %ld.x is newer than this firmware's %d.%d - not touching /PROJECT\n",
                    uploadedMajor, SYSTEM_GENERATION_MAJOR, SYSTEM_GENERATION_MINOR);
-    publishStatus_(deployId, "error", "Project file format is newer than this firmware understands", -1);
+    fail(deployId, "Project file format is newer than this firmware understands");
     LittleFS.remove(DEPLOY_DOWNLOAD_PATH);
-    busy_ = false;
     return;
   }
 
@@ -115,17 +121,15 @@ void DeployManager::handleDeployMessage(const String& payload) {
   String uploadedDeviceId;
   if (!ProjectInstaller::readProjectDeviceId(DEPLOY_DOWNLOAD_PATH, uploadedDeviceId)) {
     Serial.println("[DeployManager] could not read the project's deviceId - not touching /PROJECT");
-    publishStatus_(deployId, "error", "Could not read the project's device - not installed", -1);
+    fail(deployId, "Could not read the project's device - not installed");
     LittleFS.remove(DEPLOY_DOWNLOAD_PATH);
-    busy_ = false;
     return;
   }
   if (!uploadedDeviceId.isEmpty() && uploadedDeviceId != DEVICE_ID) {
     Serial.printf("[DeployManager] deviceId mismatch (\"%s\" != \"%s\") - not touching /PROJECT\n",
                    uploadedDeviceId.c_str(), DEVICE_ID);
-    publishStatus_(deployId, "error", "Project built for a different device (incompatible)", -1);
+    fail(deployId, "Project built for a different device (incompatible)");
     LittleFS.remove(DEPLOY_DOWNLOAD_PATH);
-    busy_ = false;
     return;
   }
 
@@ -148,26 +152,24 @@ void DeployManager::handleDeployMessage(const String& payload) {
   }
   const char* installPath = promoted ? RECOVERY_PROJECT_PATH : DEPLOY_DOWNLOAD_PATH;
 
-  publishStatus_(deployId, "applying", "", -1);
+  // From 0 on, so the designer's dialog shows the install moving rather than
+  // standing (designer #95).
+  publishStatus_(deployId, "applying", "", 0);
   String installError;
-  // How far: a percentage on "applying", at most every few files, so the
-  // designer's dialog shows the install moving rather than standing.
-  int lastPercent = -1;
+  ProgressThrottle throttle;
+  throttle.due(0, millis());
   auto progress = [&](int done, int total) {
-    const int percent = total > 0 ? (done * 100) / total : 0;
-    if (percent / 10 == lastPercent / 10) return;
-    lastPercent = percent;
-    publishStatus_(deployId, "applying", "", percent);
+    const int percent = total > 0 ? (int)((int64_t)done * 100 / total) : 0;
+    if (throttle.due(percent, millis())) publishStatus_(deployId, "applying", "", percent);
   };
   if (!ProjectInstaller::installProjectZipFromFile(installPath, installError, progress)) {
     Serial.printf("[DeployManager] Install failed: %s\n", installError.c_str());
-    publishStatus_(deployId, "error", installError, -1);
+    fail(deployId, installError);
     // Deliberately not deleting installPath: if the promote above
     // succeeded, this is the recovery slot and must survive a failed
     // install; if the promote itself failed, this is still
     // DEPLOY_DOWNLOAD_PATH, which the next deploy attempt's own
     // LittleFS.remove() at the top of this function cleans up anyway.
-    busy_ = false;
     return;
   }
 
@@ -196,7 +198,7 @@ bool DeployManager::downloadToFile(const String& url, const String& destPath, st
 
   int totalLen = http.getSize();
   int written = 0;
-  int lastReportedPercent = -1;
+  ProgressThrottle throttle;
   uint8_t buf[1024];
   WiFiClient* stream = http.getStreamPtr();
 
@@ -229,19 +231,14 @@ bool DeployManager::downloadToFile(const String& url, const String& destPath, st
     }
     written += got;
 
-    // Report every 10%, not every 1% - a progress bar can't tell the
-    // difference, and publishing ~100 MQTT messages back to back with no
-    // delay/yield between them is suspected (2026-08-10, still being
-    // isolated on real hardware) to overwhelm the underlying TCP send
-    // path silently - deploy-status messages stopped being observed by
-    // any external subscriber at all despite every local publish() call
-    // itself reporting success.
+    // Not every 1% back to back: publishing ~100 MQTT messages with no
+    // delay/yield between them is suspected (2026-08-10) to overwhelm the
+    // underlying TCP send path silently - deploy-status messages stopped
+    // being observed by any external subscriber at all despite every local
+    // publish() call itself reporting success. ProgressThrottle spaces them.
     if (totalLen > 0 && onProgress) {
-      int percent = ((written * 100) / totalLen / 10) * 10;
-      if (percent != lastReportedPercent) {
-        lastReportedPercent = percent;
-        onProgress(percent);
-      }
+      const int percent = (int)((int64_t)written * 100 / totalLen);
+      if (throttle.due(percent, millis())) onProgress(percent);
     }
   }
 

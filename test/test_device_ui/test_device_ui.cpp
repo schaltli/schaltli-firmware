@@ -172,7 +172,7 @@ void test_main_page_round_worst_case() {
     checkLayout(items, sc);
     checkInsideCircle(items, sc);
     TEST_ASSERT_EQUAL(2, find(items, "Version: fw-2026.11.24.1-13-g03f0dc4ca7-dirty")->lines);
-    TEST_ASSERT_NOT_NULL(find(items, s.deviceName));  // the name alone, the IP is in «WiFi»
+    TEST_ASSERT_EQUAL_STRING(s.deviceName.c_str(), find(items, "Change name")->detail.c_str());
     TEST_ASSERT_NOT_NULL(find(items, HARDWARE));
     TEST_ASSERT_NOT_NULL(find(items, RESTARTS));
   }
@@ -295,6 +295,95 @@ void test_keyboard_page() {
     TEST_ASSERT_NOT_NULL(find(items, "Del"));
     TEST_ASSERT_NOT_NULL(find(items, "Cancel"));
   }
+}
+
+// Taps beside a key of the 4"'s keyboard, as a finger made them while a WiFi
+// password was typed (2026-12-12): four of six did nothing.
+void test_a_tap_beside_a_key_types_it() {
+  keyboard::State st;
+  st.layout = keyboard::Layout::EnUS;
+  auto items = layoutKeyboard(st, "Password for Camper", true, 480, 480, false);
+  const int taps[][2] = {{34, 477}, {34, 472}, {26, 468}, {24, 458}};
+  for (const auto& t : taps) {
+    const Item* hit = itemAt(items, t[0], t[1]);
+    TEST_ASSERT_NOT_NULL(hit);
+    TEST_ASSERT_EQUAL_STRING("123", hit->label.c_str());
+    TEST_ASSERT_TRUE(actsOnPress(*hit));
+  }
+  st.layer = keyboard::Layer::Symbols;
+  items = layoutKeyboard(st, "Password for Camper", true, 480, 480, false);
+  const int edge[][2] = {{8, 327}, {9, 325}, {14, 330}};
+  for (const auto& t : edge) TEST_ASSERT_EQUAL_STRING("1", itemAt(items, t[0], t[1])->label.c_str());
+  // Not from anywhere, and no other page's items reach beyond themselves.
+  TEST_ASSERT_NULL(itemAt(items, 240, 60));
+  Item row;
+  row.action = Action::OpenWifi;
+  row.x = 10, row.y = 10, row.w = 100, row.h = 40;
+  TEST_ASSERT_NULL(itemAt({row}, 10, 52));
+  TEST_ASSERT_FALSE(actsOnPress(row));
+}
+
+void test_the_cursor_blinks() {
+  keyboard::State st;
+  const auto items = layoutKeyboard(st, "Name", false, 480, 480, false);
+  TEST_ASSERT_NOT_NULL(typedLine(items));  // with nothing typed yet as well
+  TEST_ASSERT_NULL(typedLine(layoutWifi(WifiPage(), 480, 480, false)));
+  CaretBlink caret;
+  caret.restart(1000);
+  TEST_ASSERT_FALSE(caret.tick(1529));
+  TEST_ASSERT_TRUE(caret.tick(1530));
+  TEST_ASSERT_FALSE(caret.on);
+  caret.restart(1600);  // a key: shown again at once, for a whole beat
+  TEST_ASSERT_TRUE(caret.on);
+  TEST_ASSERT_FALSE(caret.tick(2129));
+  TEST_ASSERT_TRUE(caret.tick(2130));
+}
+
+void test_the_cursor_moves() {
+  keyboard::State st;
+  st.layout = keyboard::Layout::EnUS;
+  st.bounds = textfield::bounds(0, 63);
+  st.text = "c\xC3\xBCmper";  // «cümper»
+  st.back = 4;
+  const Screen sc{480, 480, false};
+  auto items = layoutKeyboard(st, "t", false, sc.w, sc.h, sc.round);
+  TEST_ASSERT_EQUAL_INT(4, typedLine(items)->back);
+  TEST_ASSERT_TRUE(describe(Page::Name, items).find("\"back\":4") != std::string::npos);
+  keyboard::press(st, *keyOf(st, find(items, "a")->index, sc.w, sc.h, sc.round));
+  TEST_ASSERT_EQUAL_STRING("c\xC3\xBC" "amper", st.text.c_str());
+  keyboard::press(st, *keyOf(st, find(items, "Del")->index, sc.w, sc.h, sc.round));
+  keyboard::press(st, *keyOf(st, find(items, "Del")->index, sc.w, sc.h, sc.round));
+  TEST_ASSERT_EQUAL_STRING("cmper", st.text.c_str());  // the ü whole
+  st.back = 5;  // at the start Del has nothing to take
+  keyboard::press(st, *keyOf(st, find(items, "Del")->index, sc.w, sc.h, sc.round));
+  TEST_ASSERT_EQUAL_STRING("cmper", st.text.c_str());
+
+  CaretDrag drag;
+  drag.begin(100, 3);
+  TEST_ASSERT_EQUAL_INT(3, drag.at(111, 5));
+  TEST_ASSERT_EQUAL_INT(2, drag.at(112, 5));
+  TEST_ASSERT_EQUAL_INT(4, drag.at(88, 5));
+  TEST_ASSERT_EQUAL_INT(0, drag.at(300, 5));  // past the end
+  TEST_ASSERT_EQUAL_INT(1, drag.at(288, 5));  // and at once back again
+  TEST_ASSERT_EQUAL_INT(5, drag.at(10, 5));
+
+  const Item* line = typedLine(items);
+  TEST_ASSERT_TRUE(takesCaret(*line, line->x + 5, line->y - line->h / 4));
+  TEST_ASSERT_FALSE(takesCaret(*line, line->x + 5, line->y - line->h / 2));
+  TEST_ASSERT_FALSE(takesCaret(*line, line->x + 5, line->y + line->h));
+}
+
+void test_the_log_names_no_key() {
+  Item key;
+  key.label = "7";
+  key.action = Action::KeyPress;
+  TEST_ASSERT_EQUAL_STRING("(a key)", logLabel(key).c_str());
+  key.action = Action::PinDigit;
+  TEST_ASSERT_EQUAL_STRING("(a key)", logLabel(key).c_str());
+  key.action = Action::OpenWifi;
+  TEST_ASSERT_EQUAL_STRING("7", logLabel(key).c_str());
+  TEST_ASSERT_TRUE(typing(Page::WifiPassword));
+  TEST_ASSERT_FALSE(typing(Page::Wifi));
 }
 
 void test_wifi_page_message() {
@@ -738,8 +827,10 @@ void test_name_on_the_main_page_opens_its_keyboard() {
     for (const Item& i : items)
       if (i.action == Action::EditName) name = &i;
     TEST_ASSERT_NOT_NULL(name);
-    TEST_ASSERT_TRUE(name->label.find(s.deviceName) == 0);
-    TEST_ASSERT_TRUE(name->tone == Tone::Muted);
+    TEST_ASSERT_TRUE(name->kind == ItemKind::Entry);  // a button, as WiFi and MQTT
+    TEST_ASSERT_EQUAL_STRING("Change name", name->label.c_str());
+    TEST_ASSERT_EQUAL_STRING(s.deviceName.c_str(), name->detail.c_str());
+    TEST_ASSERT_TRUE(name->detailTone == Tone::Muted);
     TEST_ASSERT_NULL(find(items, NAME_TAKEN_LINE));
   }
 }
@@ -756,8 +847,8 @@ void test_a_name_another_device_carries() {
     for (const Item& i : items)
       if (i.action == Action::EditName) name = &i;
     TEST_ASSERT_NOT_NULL(name);
-    TEST_ASSERT_TRUE(name->tone == Tone::Alarm);
-    bool said = name->label.find(NAME_TAKEN_LINE) != std::string::npos;
+    TEST_ASSERT_TRUE(name->detailTone == Tone::Alarm);
+    bool said = false;
     for (const Item& i : items)
       if (i.label == NAME_TAKEN_LINE && i.tone == Tone::Alarm) said = true;
     TEST_ASSERT_TRUE(said);
@@ -794,6 +885,10 @@ int main(int, char**) {
   RUN_TEST(test_network_list);
   RUN_TEST(test_wifi_page_pages_through_a_long_list);
   RUN_TEST(test_keyboard_page);
+  RUN_TEST(test_a_tap_beside_a_key_types_it);
+  RUN_TEST(test_the_cursor_blinks);
+  RUN_TEST(test_the_cursor_moves);
+  RUN_TEST(test_the_log_names_no_key);
   RUN_TEST(test_wifi_page_message);
   RUN_TEST(test_mqtt_form);
   RUN_TEST(test_display_choices);
