@@ -174,7 +174,7 @@ void test_main_page_round_worst_case() {
     TEST_ASSERT_EQUAL(2, find(items, "Version: fw-2026.11.24.1-13-g03f0dc4ca7-dirty")->lines);
     TEST_ASSERT_EQUAL_STRING(s.deviceName.c_str(), find(items, "Change name")->detail.c_str());
     TEST_ASSERT_NOT_NULL(find(items, HARDWARE));
-    TEST_ASSERT_NOT_NULL(find(items, RESTARTS));
+    TEST_ASSERT_EQUAL(2, find(items, RESTARTS)->lines);  // in one, cut at the right on the Knob (2026-12-12)
   }
 }
 

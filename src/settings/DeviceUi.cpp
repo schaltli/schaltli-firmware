@@ -204,7 +204,10 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
   const int ox = (width - d) / 2, oy = (height - d) / 2;
   const int u = std::max(12, d / 17);
   const int margin = std::max(4, d / 40);
-  const int entryH = u * 13 / 10;
+  // Two lines for the restarts once they carry a last crash: in one they were
+  // cut at the right on the Knob (2026-12-12). The entries give the room.
+  const int restartLines = s.restarts.size() > 60 ? 2 : 1;
+  const int entryH = u * (restartLines == 2 ? 12 : 13) / 10;
   const int row = rowOf(u);
   // Centred across the circle at its height.
   auto across = [&](ItemKind kind, Action action, int y, int h, const std::string& label) {
@@ -242,10 +245,12 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
   // lines each pushed «Restart» out of the circle in the worst case.
   for (const std::string* line : {&s.hardware, &s.restarts}) {
     if (line->empty()) continue;
-    Item it = across(ItemKind::Text, Action::None, y, u * 3 / 5, *line);
+    const int lines = line == &s.restarts ? restartLines : 1;
+    Item it = across(ItemKind::Text, Action::None, y, lines * u * 3 / 5, *line);
     it.tone = Tone::Muted;
+    it.lines = lines;
     out.push_back(it);
-    y += u * 3 / 5;
+    y += lines * u * 3 / 5;
   }
   y += u / 4;
 
