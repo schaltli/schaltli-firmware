@@ -427,8 +427,8 @@ std::vector<Item> layoutWifi(const WifiPage& p, int width, int height, bool roun
     return out;
   }
   if (p.networks.empty()) {
-    Item t = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, row, "No network found");
-    t.tone = Tone::Muted;
+    Item t = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, row, p.failed ? "Search failed - tap Scan" : "No network found");
+    t.tone = p.failed ? Tone::Alarm : Tone::Muted;
     out.push_back(t);
     return out;
   }

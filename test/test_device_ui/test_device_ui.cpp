@@ -238,6 +238,24 @@ void test_wifi_page_pages_through_a_long_list() {
   }
 }
 
+void test_wifi_page_tells_a_failed_search_from_an_empty_one() {
+  for (const Screen& sc : SCREENS) {
+    WifiPage p;
+    auto items = layoutWifi(p, sc.w, sc.h, sc.round);
+    TEST_ASSERT_NOT_NULL(find(items, "No network found"));
+    p.failed = true;
+    items = layoutWifi(p, sc.w, sc.h, sc.round);
+    checkLayout(items, sc);
+    TEST_ASSERT_NULL(find(items, "No network found"));
+    TEST_ASSERT_TRUE(find(items, "Search failed - tap Scan")->tone == Tone::Alarm);
+    TEST_ASSERT_TRUE(find(items, "Scan")->action == Action::Rescan);
+    p.scanning = true;  // the next search says only that it runs
+    items = layoutWifi(p, sc.w, sc.h, sc.round);
+    TEST_ASSERT_NOT_NULL(find(items, "Looking for networks..."));
+    TEST_ASSERT_NULL(find(items, "Search failed - tap Scan"));
+  }
+}
+
 // --- The keyboard as a page
 
 // Types `text` by tapping keys found by their labels, through Shift and the
@@ -884,6 +902,7 @@ int main(int, char**) {
   RUN_TEST(test_frame_band);
   RUN_TEST(test_network_list);
   RUN_TEST(test_wifi_page_pages_through_a_long_list);
+  RUN_TEST(test_wifi_page_tells_a_failed_search_from_an_empty_one);
   RUN_TEST(test_keyboard_page);
   RUN_TEST(test_a_tap_beside_a_key_types_it);
   RUN_TEST(test_the_cursor_blinks);

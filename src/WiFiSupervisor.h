@@ -30,6 +30,7 @@ public:
   // ?set=latewifi test hook, nothing else.
   void begin(const String &ssid, const String &password, uint32_t beginAfterMs = 0)
   {
+    dropScan();
     ssid_ = ssid;
     password_ = password;
     active_ = true;
@@ -39,6 +40,9 @@ public:
     if (!hostname_.isEmpty()) WiFi.setHostname(hostname_.c_str());
     wifiStation();
     applyHostname();
+    // A board still trying the network before this one: ESP-IDF takes no new
+    // one while it is connecting, and the core reports that nowhere.
+    letGo();
     WiFi.setSleep(false);
     if (beginAfterMs > 0)
     {
@@ -54,8 +58,11 @@ public:
   // Every loop turn. True on the turn the link comes up - first time or back.
   bool tick()
   {
-    if (!active_) return false;
     const uint32_t now = millis();
+    scanStep(now);
+    if (!active_) return false;
+    // Held while a search has the radio: nothing to join until it is over.
+    if (paused_) return false;
 
     if (beginAtMs_ && now >= beginAtMs_)
     {
@@ -102,6 +109,7 @@ public:
   // is no old one to go back to.
   void stop()
   {
+    dropScan();
     active_ = false;
     up_ = false;
     beginAtMs_ = 0;
@@ -119,10 +127,43 @@ public:
     WiFi.setHostname(hostname_.c_str());
     if (!changed || !active_) return;
     applyHostname();
+    if (paused_) return;  // the search's end joins again, with the new name
     Serial.printf("[wifi] hostname now \"%s\", reconnecting\n", hostname_.c_str());
     WiFi.disconnect(false);
     WiFi.begin(ssid_.c_str(), password_.c_str());
   }
+
+  // --- The settings' search for networks
+  //
+  // ESP-IDF refuses a scan while the station is connecting, and a board whose
+  // network is not there is connecting all the time: the core starts again on
+  // every «no AP found», tick() every RETRY_INTERVAL_MS. A device taken along
+  // to another place said «No network found» at once and could not be put on
+  // the network there (designer #96). So without a link the joining is held
+  // while the search runs and goes on after it. With a link the search runs
+  // beside it, as it always has.
+  //
+  // It runs from tick(), not from the page that shows it: a page left halfway
+  // must not leave the board holding still.
+  enum class Scan : uint8_t { None, Running, Done, Failed };
+
+  void startScan()
+  {
+    if (scan_ == Scan::Running) return;
+    // With no credentials the radio was never started.
+    if (WiFi.getMode() == WIFI_OFF) wifiStation();
+    WiFi.scanDelete();
+    scan_ = Scan::Running;
+    scanOnAir_ = false;
+    scanSinceMs_ = millis();
+    scanTriedMs_ = scanSinceMs_ - SCAN_AGAIN_MS;
+    scanStep(scanSinceMs_);
+  }
+
+  // Done: the networks are in WiFi.scanComplete() / WiFi.SSID(i) until
+  // WiFi.scanDelete(). Failed: the radio never took the search - which is
+  // not the same as no network in the air.
+  Scan scan() const { return scan_; }
 
   // What the station's interface itself says it is called - for the test
   // interface, so HIL checks what DHCP is sent, not what was asked.
@@ -175,6 +216,88 @@ public:
   }
 
 private:
+  static const uint32_t SCAN_AGAIN_MS = 250;      // between two tries to start it
+  static const uint32_t SCAN_GIVE_UP_MS = 10000;  // for starting it, all tries together
+  static const uint32_t SCAN_ON_AIR_MS = 20000;   // for one search; 13 channels take about 4 s
+
+  void scanStep(uint32_t now)
+  {
+    if (scan_ != Scan::Running) return;
+    if (scanOnAir_)
+    {
+      const int n = WiFi.scanComplete();
+      if (n == WIFI_SCAN_RUNNING)
+      {
+        if (now - scanTriedMs_ < SCAN_ON_AIR_MS) return;
+        esp_wifi_scan_stop();
+        endScan(Scan::Failed);
+        return;
+      }
+      // Nothing found because the link went down in the middle and the core
+      // took the radio to join again: not an answer, so once more.
+      const bool cutShort = n == 0 && active_ && !paused_ && WiFi.status() != WL_CONNECTED;
+      if (n >= 0 && !cutShort)
+      {
+        endScan(Scan::Done);
+        return;
+      }
+      scanOnAir_ = false;
+    }
+    if (now - scanSinceMs_ >= SCAN_GIVE_UP_MS)
+    {
+      endScan(Scan::Failed);
+      return;
+    }
+    if (now - scanTriedMs_ < SCAN_AGAIN_MS) return;
+    scanTriedMs_ = now;
+    if (active_ && !paused_ && WiFi.status() != WL_CONNECTED)
+    {
+      paused_ = true;
+      WiFi.setAutoReconnect(false);
+      letGo();
+      return;  // the radio lets go in its own task; the search on the next try
+    }
+    scanOnAir_ = WiFi.scanNetworks(true, false) == WIFI_SCAN_RUNNING;
+    // The core joins once more by itself after the first failure since boot,
+    // whatever setAutoReconnect says.
+    if (!scanOnAir_ && paused_) letGo();
+  }
+
+  // Ends a join under way. Not WiFi.disconnect(): without a link the core
+  // takes that for «already disconnected» and leaves the radio connecting.
+  static void letGo()
+  {
+    if (WiFi.status() != WL_CONNECTED) esp_wifi_disconnect();
+  }
+
+  void endScan(Scan how)
+  {
+    scan_ = how;
+    if (!paused_) return;
+    paused_ = false;
+    WiFi.setAutoReconnect(true);
+    if (!active_ || beginAtMs_) return;
+    lastRetryMs_ = millis();
+    retries_++;
+    WiFi.begin(ssid_.c_str(), password_.c_str());
+  }
+
+  // Another network is joined, or none: whoever does that starts the radio.
+  void dropScan()
+  {
+    if (scan_ != Scan::Running) return;
+    if (scanOnAir_) esp_wifi_scan_stop();
+    scan_ = Scan::Failed;
+    if (paused_) WiFi.setAutoReconnect(true);
+    paused_ = false;
+  }
+
+  Scan scan_ = Scan::None;
+  bool scanOnAir_ = false;  // started, its answer not in yet
+  bool paused_ = false;     // the joining held for it
+  uint32_t scanSinceMs_ = 0;
+  uint32_t scanTriedMs_ = 0;
+
   String hostname_;
 
   void applyHostname()

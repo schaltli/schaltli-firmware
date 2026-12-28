@@ -1490,9 +1490,7 @@ static void settingsClose(const char *why)
 
 static void wifiStartScan()
 {
-  if (WiFi.getMode() == WIFI_OFF) wifiStation();
-  WiFi.scanDelete();
-  WiFi.scanNetworks(true, false);
+  wifi.startScan();  // WiFiSupervisor.h: also while its own network is missing (#96)
   wifiPage.scanning = true;
   wifiPage.first = 0;
 }
@@ -1500,15 +1498,16 @@ static void wifiStartScan()
 static void wifiPollScan()
 {
   if (!wifiPage.scanning) return;
-  const int n = WiFi.scanComplete();
-  if (n == WIFI_SCAN_RUNNING) return;
+  if (wifi.scan() == WiFiSupervisor::Scan::Running) return;
+  wifiPage.failed = wifi.scan() != WiFiSupervisor::Scan::Done;
+  const int n = wifiPage.failed ? 0 : WiFi.scanComplete();
   std::vector<deviceui::Network> found;
   for (int i = 0; i < n; i++) found.push_back({WiFi.SSID(i).c_str(), (int)WiFi.RSSI(i), WiFi.encryptionType(i) != WIFI_AUTH_OPEN});
   WiFi.scanDelete();
   wifiPage.current = (wifi.up() ? WiFi.SSID() : wifi.ssid()).c_str();
   wifiPage.networks = deviceui::listNetworks(found, wifiPage.current);
   wifiPage.scanning = false;
-  Serial.printf("[settings] wifi scan: %d network(s)\n", n < 0 ? 0 : n);
+  Serial.printf("[settings] wifi scan: %d network(s)%s\n", n < 0 ? 0 : n, wifiPage.failed ? ", the search failed" : "");
   if (settingsOpen && settingsPage == deviceui::Page::Wifi) drawSettings();
 }
 
@@ -1698,8 +1697,12 @@ static void settingsAct(const deviceui::Item &item)
   case deviceui::Action::OpenWifi:
   case deviceui::Action::Rescan:
     settingsPage = deviceui::Page::Wifi;
-    if (!wifiTrying) wifiPage.message = {};
-    wifiStartScan();
+    // Not while a picked network is tried: the search would stop it.
+    if (!wifiTrying)
+    {
+      wifiPage.message = {};
+      wifiStartScan();
+    }
     drawSettings();
     break;
   case deviceui::Action::PreviousPage:
@@ -1939,6 +1942,7 @@ static void setupUsbTouch()
   testInterfaceSwitch.setUi([]() -> String {
     return settingsOpen ? String(deviceui::describe(settingsPage, settingsItems).c_str()) : String();
   });
+  testInterfaceSwitch.setDiag([]() { return wifi.report(); });
   testInterfaceSwitch.setFrame([]() -> const ClippedCanvas16 * { return canvas; });
   testInterfaceSwitch.setTouch([](const int16_t *xs, const int16_t *ys, uint8_t n, bool down) {
     injectX = xs[0];

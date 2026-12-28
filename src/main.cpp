@@ -3740,18 +3740,16 @@ static deviceui::Page settingsFirstPage() {
 // --- The WiFi page
 
 static void wifiStartScan() {
-  // With no credentials the radio was never started.
-  if (WiFi.getMode() == WIFI_OFF) wifiStation();
-  WiFi.scanDelete();
-  WiFi.scanNetworks(true, false);
+  wifi.startScan();  // WiFiSupervisor.h: also while its own network is missing (#96)
   wifiPage.scanning = true;
   wifiPage.first = 0;
 }
 
 static void wifiPollScan() {
   if (!wifiPage.scanning) return;
-  const int n = WiFi.scanComplete();
-  if (n == WIFI_SCAN_RUNNING) return;
+  if (wifi.scan() == WiFiSupervisor::Scan::Running) return;
+  wifiPage.failed = wifi.scan() != WiFiSupervisor::Scan::Done;
+  const int n = wifiPage.failed ? 0 : WiFi.scanComplete();
   std::vector<deviceui::Network> found;
   for (int i = 0; i < n; i++)
     found.push_back({WiFi.SSID(i).c_str(), (int)WiFi.RSSI(i), WiFi.encryptionType(i) != WIFI_AUTH_OPEN});
@@ -3759,7 +3757,7 @@ static void wifiPollScan() {
   wifiPage.current = (wifi.up() ? WiFi.SSID() : wifi.ssid()).c_str();
   wifiPage.networks = deviceui::listNetworks(found, wifiPage.current);
   wifiPage.scanning = false;
-  Serial.printf("[settings] wifi scan: %d network(s)\n", n < 0 ? 0 : n);
+  Serial.printf("[settings] wifi scan: %d network(s)%s\n", n < 0 ? 0 : n, wifiPage.failed ? ", the search failed" : "");
   if (settingsPage == deviceui::Page::Wifi) drawSettings();
 }
 
@@ -3983,8 +3981,11 @@ static void settingsAct(const deviceui::Item &item) {
     case deviceui::Action::OpenWifi:
     case deviceui::Action::Rescan:
       settingsPage = deviceui::Page::Wifi;
-      if (!wifiTrying) wifiPage.message = {};
-      wifiStartScan();
+      // Not while a picked network is tried: the search would stop it.
+      if (!wifiTrying) {
+        wifiPage.message = {};
+        wifiStartScan();
+      }
       drawSettings();
       break;
     case deviceui::Action::PreviousPage:
@@ -5026,7 +5027,8 @@ void loop() {
   // Vor dem MQTT-Abschnitt: ohne WLAN bricht mqttClient.loop() ohnehin sofort
   // ab, und eine gerade wiederhergestellte Verbindung soll im selben
   // Durchlauf genutzt werden koennen.
-  if (wifi.tick() && settingsOpen && settingsAuto && projectLoader.isLoaded()) {
+  // Not while a picked network is tried: wifiPollTry() has yet to save it.
+  if (wifi.tick() && settingsOpen && settingsAuto && projectLoader.isLoaded() && !wifiTrying) {
     // Opened by the device for a missing WiFi: closed again now it is back.
     settingsClose("wifi up");
     renderScreenIndex(currentScreenIndex);

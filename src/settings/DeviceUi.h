@@ -162,6 +162,7 @@ struct WifiPage {
   std::string current;
   int first = 0;                  // the first row shown
   bool scanning = false;
+  bool failed = false;            // the search itself did not run
   Line message;                   // «Connecting to …», «Could not connect to …»
 };
 
