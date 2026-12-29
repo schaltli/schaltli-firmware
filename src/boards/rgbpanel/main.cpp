@@ -4065,7 +4065,9 @@ static Gt911::Status readTouch(int16_t &x, int16_t &y)
     touchPointCount = 0;
     return Gt911::Lifted;
   }
-  if (injectUntilMs != 0 && (long)(millis() - injectUntilMs) < 0)
+  // Over: left standing it would be ahead again after 24.8 days.
+  if (injectUntilMs != 0 && (long)(millis() - injectUntilMs) >= 0) injectUntilMs = 0;
+  if (injectUntilMs != 0)
   {
     x = injectX;
     y = injectY;
@@ -4486,8 +4488,9 @@ void loop()
   }
   loopLastUs = loopNowUs;
   turnValuesUs = turnEnergyUs = turnCameraUs = 0;
-  if (restartAtMs && millis() >= restartAtMs) ESP.restart();
-  if (panicAtMs && millis() >= panicAtMs) abort();
+  if (restartAtMs && (int32_t)(millis() - restartAtMs) >= 0) ESP.restart();
+  if (panicAtMs && (int32_t)(millis() - panicAtMs) >= 0) abort();
+  pinPad.tick(millis());
   if (wakeTestUntilMs && (int32_t)(millis() - wakeTestUntilMs) >= 0) wakeTestEnd();
   // The USB lines first, before any branch below returns: a finger held
   // over USB is lifted from here, and most branches return while a finger

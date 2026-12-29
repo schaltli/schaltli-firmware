@@ -704,6 +704,33 @@ void test_pin_locks_for_a_minute_after_three_wrong() {
   TEST_ASSERT_TRUE(typePin(pad, "4711", 5000 + 60000) == PinOutcome::Accepted);
 }
 
+// Locked, then nobody at the pad: the lock's end must not come round again
+// when millis() has counted half its range on (24.8 days).
+void test_pin_lock_does_not_come_back() {
+  const uint32_t day = 24UL * 3600UL * 1000UL;
+  PinPad pad;
+  for (int i = 0; i < 3; i++) typePin(pad, "0000", 5000);
+  pad.tick(5000 + 59999);
+  TEST_ASSERT_TRUE(pad.locked(5000 + 59999));  // not a moment early
+  pad.tick(5000 + 60000);
+  for (uint32_t d = 1; d < 50; d++) {
+    pad.tick(5000 + d * day);
+    TEST_ASSERT_FALSE(pad.locked(5000 + d * day));
+  }
+  TEST_ASSERT_TRUE(typePin(pad, "4711", 5000 + 25 * day) == PinOutcome::Accepted);
+}
+
+// The minute runs across the wrap of millis() after 49.7 days.
+void test_pin_lock_across_the_wrap() {
+  const uint32_t start = 0xFFFFFFFFUL - 20000;
+  PinPad pad;
+  for (int i = 0; i < 3; i++) typePin(pad, "0000", start);
+  pad.tick(start + 30000);  // millis() has wrapped
+  TEST_ASSERT_TRUE(typePin(pad, "4711", start + 30000) == PinOutcome::Locked);
+  pad.tick(start + 60000);
+  TEST_ASSERT_TRUE(typePin(pad, "4711", start + 60000) == PinOutcome::Accepted);
+}
+
 void test_pin_pad_layout() {
   PinPad pad;
   for (const Screen& sc : SCREENS) {
@@ -917,6 +944,8 @@ int main(int, char**) {
   RUN_TEST(test_display_missing_screen);
   RUN_TEST(test_pin_right_and_wrong);
   RUN_TEST(test_pin_locks_for_a_minute_after_three_wrong);
+  RUN_TEST(test_pin_lock_does_not_come_back);
+  RUN_TEST(test_pin_lock_across_the_wrap);
   RUN_TEST(test_pin_pad_layout);
   RUN_TEST(test_long_press);
   RUN_TEST(test_test_pattern_layout);

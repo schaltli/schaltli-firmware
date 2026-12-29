@@ -318,7 +318,10 @@ static void sampleTouch() {
   static unsigned long lastSampleMs = 0;
   unsigned long now = millis();
 #if INPUT_DEBUG
-  if (now < touchInjectUntilMs) return;
+  if (touchInjectUntilMs != 0) {
+    if ((int32_t)(now - touchInjectUntilMs) < 0) return;
+    touchInjectUntilMs = 0;  // over; left standing it would be ahead again after 24.8 days
+  }
 #endif
   // Keeps the previous state between samples rather than resetting it, so
   // a longer period does not fabricate releases.
@@ -4983,6 +4986,7 @@ void loop() {
   PHASE("sampleTouch", sampleTouch());
 
   if (restartAtMs != 0 && (long)(millis() - restartAtMs) >= 0) ESP.restart();
+  pinPad.tick(millis());
 
   // The charts' history: what the shown screen reads, subscribed when the
   // screen, its range or the day changed; drawn again when it arrived.

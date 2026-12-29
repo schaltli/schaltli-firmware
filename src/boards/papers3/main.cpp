@@ -854,7 +854,9 @@ static bool readTouch(int16_t &x, int16_t &y)
     injectLiftOnce = false;
     return false;
   }
-  if (millis() < injectUntilMs)
+  // Over: left standing it would be ahead again after 24.8 days.
+  if (injectUntilMs != 0 && (int32_t)(millis() - injectUntilMs) >= 0) injectUntilMs = 0;
+  if (injectUntilMs != 0)
   {
     x = injectX;
     y = injectY;
@@ -2310,7 +2312,8 @@ void loop()
   }
   M5.update();
 
-  if (restartAtMs && millis() >= restartAtMs) ESP.restart();
+  if (restartAtMs && (int32_t)(millis() - restartAtMs) >= 0) ESP.restart();
+  pinPad.tick(millis());
   // The WiFi back: settings that opened by themselves for it close, once
   // there is a project to show.
   if (wifi.tick() && settingsOpen && settingsAuto && projectLoader.isLoaded() && !wifiTrying)

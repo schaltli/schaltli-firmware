@@ -285,6 +285,12 @@ struct PinPad {
   int wrong = 0;
   uint32_t lockedUntil = 0;  // millis; 0 when not locked
   bool locked(uint32_t now) const { return lockedUntil != 0 && (int32_t)(lockedUntil - now) > 0; }
+  // From loop(), whatever page shows: forgets a lock that is over. Left
+  // standing until the next key, its end would lie in the future again after
+  // 24.8 days (half of what millis() counts) and lock the pad for as long.
+  void tick(uint32_t now) {
+    if (lockedUntil != 0 && !locked(now)) lockedUntil = 0;
+  }
 };
 
 enum class PinOutcome { None, Accepted, Wrong, Locked };

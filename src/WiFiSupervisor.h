@@ -64,7 +64,7 @@ public:
     // Held while a search has the radio: nothing to join until it is over.
     if (paused_) return false;
 
-    if (beginAtMs_ && now >= beginAtMs_)
+    if (beginAtMs_ && (int32_t)(now - beginAtMs_) >= 0)
     {
       beginAtMs_ = 0;
       WiFi.begin(ssid_.c_str(), password_.c_str());
