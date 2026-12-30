@@ -10,12 +10,14 @@
 // pointer, then a value. It owns the backlight (as PWM, not a line), both
 // reset lines and the power rail the panel hangs on:
 //
+//   EXIO0 STAT      input, the ETA6098 charger: low while it charges
 //   EXIO1 TP_RST    touch reset, 1 releases
 //   EXIO3 LCD_RST   panel reset, 1 releases
 //   EXIO5 SYS_EN    power enable for the panel's rails
 //   EXIO6 BEE_EN    buzzer, 1 sounds - kept low
 //   EXIO7 RTC_INT   input, the PCF85063's interrupt
 //   PWM             backlight, 0 brightest .. 255 off
+//   ADC             the battery's voltage over 20 k / 10 k
 //
 // The PWM is inverted, whatever Waveshare's README says ("0 off, 255
 // brightest"): their own BSP turns the backlight on with
@@ -40,25 +42,34 @@ public:
   static const uint8_t REG_OUTPUT = 0x03;
   static const uint8_t REG_INPUT = 0x04;
   static const uint8_t REG_PWM = 0x05;
+  static const uint8_t REG_ADC = 0x06;  // two bytes, the low one first
 
+  static const uint8_t EXIO_STAT = 1 << 0;
   static const uint8_t EXIO_TP_RST = 1 << 1;
   static const uint8_t EXIO_LCD_RST = 1 << 3;
   static const uint8_t EXIO_SYS_EN = 1 << 5;
   static const uint8_t EXIO_BEE_EN = 1 << 6;
 
-  // Waveshare's order: everything low for 200 ms, then power and both
-  // resets released, buzzer off, another 200 ms before anyone talks to the
-  // panel. Then the backlight full on, as the 4.3B's CH422G comes up: what
-  // goes dark later is main.cpp's display-off.
+  // Waveshare's order: the resets low for 200 ms, then both released, buzzer
+  // off, another 200 ms before anyone talks to the panel. Then the backlight
+  // full on, as the 4.3B's CH422G comes up: what goes dark later is
+  // main.cpp's display-off.
+  //
+  // Not as Waveshare does: SYS_EN stays high all the while. On battery the
+  // board holds its own power through it, so 200 ms of low would switch it
+  // off at every restart - after a firmware update, say - until someone
+  // pressed the button (read from the schematic, #97). The levels go out
+  // before the direction, so that the pin is never low in between. And EXIO0
+  // is an input, where theirs holds the charger's signal low.
   bool begin(TwoWire &wire) override
   {
     wire_ = &wire;
     wire_->beginTransmission(ADDR);
     if (wire_->endTransmission() != 0) return false;
 
-    if (!writeRegister(REG_DIRECTION, 0xFF)) return false;
-    out_ = 0;
+    out_ = EXIO_SYS_EN;
     if (!writeRegister(REG_OUTPUT, out_)) return false;
+    if (!writeRegister(REG_DIRECTION, (uint8_t)~EXIO_STAT)) return false;
     delay(200);
     out_ = EXIO_SYS_EN | EXIO_LCD_RST | EXIO_TP_RST;
     if (!writeRegister(REG_OUTPUT, out_)) return false;
@@ -78,6 +89,19 @@ public:
   }
 
   bool setTouchReset(bool released) override { return setLine(EXIO_TP_RST, released); }
+
+  bool canReadBattery() const override { return true; }
+  bool readBattery(float &volts, bool &charging) override
+  {
+    uint8_t adc[2], in = 0;
+    if (!readRegisters(REG_ADC, adc, 2) || !readRegisters(REG_INPUT, &in, 1)) return false;
+    const uint16_t raw = adc[0] | (adc[1] << 8);
+    // The ADC ends at 1023: one read in 400 came back as 0xFF00 (2026-12-29).
+    if (raw > 1023) return false;
+    volts = raw * 3.3f / 1023 * 3;
+    charging = (in & EXIO_STAT) == 0;
+    return true;
+  }
 
   const char *name() const override { return "CH32V003"; }
 
@@ -101,6 +125,18 @@ private:
       delay(10 + attempt * 10);
     }
     return false;
+  }
+
+  // Not retried: the next sample is 50 ms away, and this runs in loop().
+  bool readRegisters(uint8_t reg, uint8_t *into, uint8_t count)
+  {
+    if (!wire_) return false;
+    wire_->beginTransmission(ADDR);
+    wire_->write(reg);
+    if (wire_->endTransmission() != 0) return false;
+    if (wire_->requestFrom(ADDR, count) != count) return false;
+    for (uint8_t i = 0; i < count; i++) into[i] = wire_->read();
+    return true;
   }
 
   TwoWire *wire_ = nullptr;

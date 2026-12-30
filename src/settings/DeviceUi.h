@@ -36,6 +36,9 @@ struct Status {
   // Starts from power, crashes and brownouts, and where the last crash was
   // (settings/RestartLog.h): under the hardware line, for the same photo.
   std::string restarts;
+  // The voltage and what is read from it (BatteryGauge.h), on a board that can
+  // measure its own battery: a third small line, for the same photo.
+  std::string battery;
   bool hasProject = false;
   WifiState wifi = WifiState::NotSetUp;
   std::string ssid;  // the stored network, also while it does not answer

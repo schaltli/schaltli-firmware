@@ -216,7 +216,7 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
   };
   // Higher up for each small line below the version (#86): at 12 % the
   // worst case pushed «Restart» out of the circle.
-  const int small = (s.hardware.empty() ? 0 : 1) + (s.restarts.empty() ? 0 : 1) + (s.nameTaken ? 1 : 0);
+  const int small = (s.hardware.empty() ? 0 : 1) + (s.restarts.empty() ? 0 : 1) + (s.battery.empty() ? 0 : 1) + (s.nameTaken ? 1 : 0);
   int y = oy + d * (12 - 3 * small) / 100;
   out.push_back(across(ItemKind::Title, Action::None, y, u * 3 / 2, HEADLINE));
   y += u * 3 / 2;
@@ -243,7 +243,7 @@ std::vector<Item> layoutMainRound(const Status& s, int width, int height) {
   // The hardware and the restarts: one small line each, the face shrinking
   // until it fits - they are for a photo of a fault, not to read, and two
   // lines each pushed «Restart» out of the circle in the worst case.
-  for (const std::string* line : {&s.hardware, &s.restarts}) {
+  for (const std::string* line : {&s.hardware, &s.restarts, &s.battery}) {
     if (line->empty()) continue;
     const int lines = line == &s.restarts ? restartLines : 1;
     Item it = across(ItemKind::Text, Action::None, y, lines * u * 3 / 5, *line);
@@ -324,7 +324,7 @@ std::vector<Item> layoutMain(const Status& s, int width, int height, bool round)
   }
   // The hardware and the restarts, small: for a photo of a
   // fault, not to read.
-  for (const std::string* line : {&s.hardware, &s.restarts}) {
+  for (const std::string* line : {&s.hardware, &s.restarts, &s.battery}) {
     if (line->empty()) continue;
     Item it = make(ItemKind::Text, Action::None, 0, a.x, y, a.w, u * 2 / 3, *line);
     it.tone = Tone::Muted;
@@ -357,7 +357,9 @@ std::vector<Item> layoutMain(const Status& s, int width, int height, bool round)
       {"Test pattern", Action::OpenTestPattern, {"", Tone::Muted}},
   };
   const int bottom = a.y + a.h - row;
-  const int entryH = std::max(u, std::min(row, (bottom - u / 2 - y) / 5));
+  // With every line above there is, a little lower than a unit rather than
+  // into the bottom row.
+  const int entryH = std::min(std::max(u, std::min(row, (bottom - u / 2 - y) / 5)), (bottom - y) / 5);
   for (const E& e : entries) {
     Item item = make(ItemKind::Entry, e.action, 0, a.x, y, a.w, entryH, e.name);
     item.detail = e.line.text;

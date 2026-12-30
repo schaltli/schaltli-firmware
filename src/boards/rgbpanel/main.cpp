@@ -109,6 +109,7 @@
 #include "../../project/TimePicker.h"
 #include "../../settings/DeviceUi.h"
 #include "../../settings/HardwareLine.h"
+#include "../../BatteryFeed.h"
 #include "../../settings/RestartLog.h"
 #include "../../settings/PanelPainter.h"
 #include "../../settings/TestPattern.h"
@@ -119,6 +120,8 @@
 
 static RgbPanel panel;
 static BoardExpander expander;
+// The 4"'s connector can be empty, so a battery has to show itself first.
+static BatteryFeed batteryFeed(true, [](float &volts, bool &charging) { return expander.readBattery(volts, charging); });
 static Gt911 touch;
 static bool startExpander();
 
@@ -1222,6 +1225,8 @@ static std::vector<std::pair<String, String>> localWrites;
 // it was taken.
 static bool writeProjectTopic(const String &topic, const String &payload)
 {
+  // The device's own value is only read (contract 2.18).
+  if (projectLoader.isLoaded() && projectLoader.isDeviceTopic(topic)) return true;
   if (projectLoader.isLoaded() && projectLoader.isLocalTopic(topic))
   {
     localWrites.push_back({topic, payload});
@@ -1333,6 +1338,7 @@ static deviceui::Status settingsStatus()
   st.firmware = FIRMWARE_BUILD;
   st.hardware = hardwareText;
   st.restarts = RestartLog::line();
+  if (expander.canReadBattery()) st.battery = batteryFeed.line();
   st.hasProject = projectLoader.isLoaded();
   // Running, not stored: the same while the board runs (it switches with a
   // restart), and no NVS read twice a second - on an erased chip each one
@@ -2104,6 +2110,8 @@ static void setupNetworking()
 
   // Lets a test ask "has the device applied this value yet" instead of
   // sleeping and hoping - the fix for a whole class of flaky HIL runs.
+  if (expander.canReadBattery()) testInterface.setBatteryHandler(
+      [](bool measured, const String &volts, bool charging) { batteryFeed.pretend(measured, volts, charging); });
   testInterface.setTopicValueHandler(
       [](const String &topic) { return projectLoader.getTopicValue(topic); });
 
@@ -2299,6 +2307,7 @@ static void setupNetworking()
     out += "  swipes lead: finger left " + String(pagingTargetFor(-1)) + ", right " + String(pagingTargetFor(1)) +
            ", up " + String(pagingTargetFor(-1, true)) + ", down " + String(pagingTargetFor(1, true)) + " (screen " +
            String(currentScreen) + ")\n";
+    if (expander.canReadBattery()) out += "  " + batteryFeed.debugLine();
     out += "  last value draw: " + lastValueDraw + "\n";
     out += "  instrument frames " + String(instrumentFrames) + ", worst " + String(instrumentWorstFrameUs / 1000.0f, 1) +
            " ms (avg render " + String(instrumentFrames ? instrumentRenderUs / 1000.0f / instrumentFrames : 0, 1) +
@@ -5077,6 +5086,11 @@ void loop()
     writes.swap(localWrites);
     for (const auto &w : writes) applyTopicValue(w.first, w.second);
   }
+  // The display's own battery (contract 2.18), on a board that measures it.
+  if (expander.canReadBattery()) batteryFeed.tick(projectLoader, [](const String &topic, const std::optional<String> &value) {
+    applyTopicValue(topic, value.value_or(""));
+    if (!value) projectLoader.clearTopicValue(topic);
+  });
   subscribeToProjectTopics();
 
   // The charts' history: what the shown screen reads, subscribed when the

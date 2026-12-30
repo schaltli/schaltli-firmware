@@ -440,5 +440,9 @@
   ],
   "supportedFeatures": ["local-topics", "screen-graph", "scaled-values", "button-values", "duration-display", "charts", "pinch", "clip", "guard", "instrument-styles", "device-settings", "device-name", "device-commands",
     "clock"],
+  "deviceTopics": [
+    { "topic": "device/battery", "type": "numeric", "unit": "%", "examples": ["80"] },
+    { "topic": "device/charging", "type": "boolean", "examples": ["true"] }
+  ],
   "supportsSoftwareButtons": true
 }

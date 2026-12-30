@@ -55,6 +55,7 @@
 #include "../../project/DdfFontStore.h"
 #include "../../settings/DeviceUi.h"
 #include "../../settings/HardwareLine.h"
+#include "../../BatteryFeed.h"
 #include "../../settings/RestartLog.h"
 #include "../../settings/PanelPainter.h"
 #include "../../settings/TestPattern.h"
@@ -432,6 +433,8 @@ static std::vector<std::pair<String, String>> localWrites;
 // it was taken.
 static bool writeProjectTopic(const String &topic, const String &payload)
 {
+  // The device's own value is only read (contract 2.18).
+  if (projectLoader.isLoaded() && projectLoader.isDeviceTopic(topic)) return true;
   if (projectLoader.isLoaded() && projectLoader.isLocalTopic(topic))
   {
     localWrites.push_back({topic, payload});
@@ -1317,6 +1320,16 @@ static bool mqttTrying = false;
 static uint32_t mqttTryMs = 0;
 static const uint32_t MQTT_TRY_MS = 10000;
 
+// Its battery is built in. M5's voltage, not its percent, which is a straight
+// line from 3.3 V (BatteryGauge.h has the curve).
+static BatteryFeed batteryFeed(false, [](float &volts, bool &charging) {
+  const int mv = M5.Power.getBatteryVoltage();
+  if (mv <= 0) return false;
+  volts = mv / 1000.0f;
+  charging = M5.Power.isCharging() == m5::Power_Class::is_charging;
+  return true;
+});
+
 static int screenW() { return panel.width(); }
 static int screenH() { return panel.height(); }
 
@@ -1329,6 +1342,7 @@ static deviceui::Status settingsStatus()
   static const std::string hardware = hardwareLine();  // settings/HardwareLine.h, #86
   st.hardware = hardware;
   st.restarts = RestartLog::line();
+  st.battery = batteryFeed.line();
   st.hasProject = projectLoader.isLoaded();
   st.testInterfaceOn = testInterface.isRunning();
   if (wifiBegunMs == 0)
@@ -2031,6 +2045,8 @@ static void setupNetworking()
 
   // Lets a test ask "has the device applied this value yet" instead of
   // sleeping and hoping - the fix for a whole class of flaky runs.
+  testInterface.setBatteryHandler(
+      [](bool measured, const String &volts, bool charging) { batteryFeed.pretend(measured, volts, charging); });
   testInterface.setTopicValueHandler(
       [](const String &topic) { return projectLoader.getTopicValue(topic); });
 
@@ -2120,6 +2136,7 @@ static void setupNetworking()
     out += BootReport::line();
     out += String(RestartLog::line().c_str()) + "\n";  // settings/RestartLog.h, #86
     out += FirmwareImage::debugLine();
+    out += batteryFeed.debugLine();
     // The refresh state, because decision 11 asks for this to be checked by
     // hand and no automated test can see it: the snapshot comes from the
     // canvas, not the glass.
@@ -2333,6 +2350,11 @@ void loop()
     writes.swap(localWrites);
     for (const auto &w : writes) applyTopicValue(w.first, w.second);
   }
+  // The display's own battery (contract 2.18), on a board that measures it.
+  batteryFeed.tick(projectLoader, [](const String &topic, const std::optional<String> &value) {
+    applyTopicValue(topic, value.value_or(""));
+    if (!value) projectLoader.clearTopicValue(topic);
+  });
   subscribeToProjectTopics();
 
   // The charts' history: what the shown screen reads, subscribed when the

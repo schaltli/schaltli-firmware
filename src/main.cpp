@@ -3286,6 +3286,8 @@ static unsigned long restartAtMs = 0;
 // Every write to a project topic: a local one is this display's value, any
 // other goes to the broker - not retained, a command, not a state.
 static void writeProjectTopic(const String &topic, const String &payload) {
+  // The device's own value is only read (contract 2.18).
+  if (projectLoader.isLoaded() && projectLoader.isDeviceTopic(topic)) return;
   if (projectLoader.isLoaded() && projectLoader.isLocalTopic(topic)) {
     localWrites.push_back({topic, payload});
     return;

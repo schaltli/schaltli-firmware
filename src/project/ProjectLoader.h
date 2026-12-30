@@ -20,10 +20,14 @@ public:
   bool isLoaded() const override { return loaded_; }
   String getTopicValue(const String& topic) const override;
   void setTopicValue(const String& topic, const String& value) override;
+  // As before anything arrived: a device topic whose battery is gone.
+  void clearTopicValue(const String& topic);
   bool hasTopicValue(const String& topic) const override;
   // Whether the project declares this topic (a "#path" ignored) local
   // (designer contract 2.9). A name nobody declared is never local.
   bool isLocalTopic(const String& topicOrPath) const;
+  // One the device supplies itself (contract 2.18): local, and not to be written.
+  bool isDeviceTopic(const String& topicOrPath) const;
   ButtonAction getButtonAction(int screenIndex, const String& buttonId) const override;
   void applyThemeVariant(bool dark) override;
   std::optional<std::string> getCombinedValue(const String& name) const override;

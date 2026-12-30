@@ -36,6 +36,13 @@ bool TestInterfaceServer::begin(ClippedCanvas16& canvas, uint16_t port) {
   guarded("/api/topic-values", HTTP_GET, [this]() { this->handleGetTopicValues(); });
   guarded("/api/input", HTTP_POST, [this]() { this->handleInput(); });
   guarded("/api/touch", HTTP_POST, [this]() { this->handleTouch(); });
+  guarded("/api/battery", HTTP_POST, [this]() {
+    if (!batteryHandler_) return sendJSONResponse(false, "This device does not measure a battery");
+    const bool measured = webServer_->arg("measured") == "1";
+    if (!measured && !webServer_->hasArg("volts")) return sendJSONResponse(false, "Missing 'volts' or 'measured=1'");
+    batteryHandler_(measured, webServer_->arg("volts"), webServer_->arg("charging") == "1" || webServer_->arg("charging") == "true");
+    sendJSONResponse(true, measured ? "Battery: measured again" : "Battery: made up");
+  });
   guarded("/api/picker", HTTP_GET, [this]() {
     webServer_->send(200, "application/json", pickerHandler_ ? pickerHandler_() : String("{\"open\":false}"));
   });

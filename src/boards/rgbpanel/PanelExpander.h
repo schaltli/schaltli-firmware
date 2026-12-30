@@ -38,6 +38,12 @@ public:
   // lights the panel. False when there is no line or the chip did not answer.
   virtual bool resetPanel() { return false; }
 
+  // Whether the board measures its own battery (DDF `deviceTopics`), and one
+  // sample of it: the voltage, and whether the charger says it is charging.
+  // False when a read failed.
+  virtual bool canReadBattery() const { return false; }
+  virtual bool readBattery(float &volts, bool &charging) { return false; }
+
   // The chip's name, for serial lines.
   virtual const char *name() const = 0;
 };

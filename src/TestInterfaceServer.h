@@ -86,6 +86,9 @@ public:
   // two: a pinch (designer docs/2026-10-16-charts.md, decision 15) is not
   // reachable from a test otherwise either. Unset, /api/touch refuses x2/y2
   // rather than dropping the second finger without a word.
+  // Made-up battery values in place of the measured ones (contract §6): volts
+  // empty is no battery, `measured` goes back. Unset: the board has none.
+  using BatteryHandler = std::function<void(bool measured, const String &volts, bool charging)>;
   using TwoFingerTouchHandler = std::function<void(int16_t x, int16_t y, int16_t x2, int16_t y2, bool down)>;
 
   // A copy of every pixel that has actually been pushed to the panel, or
@@ -132,6 +135,7 @@ public:
   void setScreenSwitchHandler(ScreenSwitchHandler handler) { screenSwitchHandler_ = handler; }
   void setTopicValueHandler(TopicValueHandler handler) { topicValueHandler_ = handler; }
   void setInputHandler(InputHandler handler) { inputHandler_ = handler; }
+  void setBatteryHandler(BatteryHandler handler) { batteryHandler_ = handler; }
   void setTouchHandler(TouchHandler handler) { touchHandler_ = handler; }
   void setTwoFingerTouchHandler(TwoFingerTouchHandler handler) { twoFingerTouchHandler_ = handler; }
   void setPanelShadowHandler(PanelShadowHandler handler) { panelShadowHandler_ = handler; }
@@ -220,6 +224,7 @@ private:
   TopicValueHandler topicValueHandler_;
   InputHandler inputHandler_;
   TouchHandler touchHandler_;
+  BatteryHandler batteryHandler_;
   TwoFingerTouchHandler twoFingerTouchHandler_;
   PanelShadowHandler panelShadowHandler_;
   SettingsChangedHandler settingsChangedHandler_;

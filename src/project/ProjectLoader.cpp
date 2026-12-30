@@ -312,8 +312,9 @@ void ProjectLoader::parseTopics(JsonArray topicsArray) {
 
     // A local topic starts at its initial value, as if it had arrived - at
     // boot and after every deploy, since both load the project (contract 2.9).
-    topic.local = topicJson["local"] | false;
-    if (topic.local && !topicJson["initial"].isNull()) {
+    topic.device = topicJson["device"] | false;
+    topic.local = (topicJson["local"] | false) || topic.device;
+    if (topic.local && !topic.device && !topicJson["initial"].isNull()) {
       topic.initial = topicJson["initial"].as<String>();
       topic.currentValue = topic.initial;
       topic.arrived = true;
@@ -328,6 +329,15 @@ bool ProjectLoader::isLocalTopic(const String& topicOrPath) const {
   const String bare = hash >= 0 ? topicOrPath.substring(0, hash) : topicOrPath;
   for (const auto& t : project_.topics) {
     if (t.local && t.topic == bare) return true;
+  }
+  return false;
+}
+
+bool ProjectLoader::isDeviceTopic(const String& topicOrPath) const {
+  const int hash = topicOrPath.indexOf('#');
+  const String bare = hash >= 0 ? topicOrPath.substring(0, hash) : topicOrPath;
+  for (const auto& t : project_.topics) {
+    if (t.device && t.topic == bare) return true;
   }
   return false;
 }
@@ -1060,6 +1070,16 @@ void ProjectLoader::setTopicValue(const String& topic, const String& value) {
       combinedDirty_ = true;
       return;
     }
+  }
+}
+
+void ProjectLoader::clearTopicValue(const String& topic) {
+  for (auto& t : project_.topics) {
+    if (t.topic != topic) continue;
+    t.currentValue = "";
+    t.arrived = false;
+    combinedDirty_ = true;
+    return;
   }
 }
 

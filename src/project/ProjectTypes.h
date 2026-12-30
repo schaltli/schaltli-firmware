@@ -817,6 +817,9 @@ struct MQTTTopic {
   // `initial` after every load where the project gives one.
   bool local = false;
   String initial;
+  // One the device supplies itself (designer contract 2.18): `local` too, and
+  // a write to it does nothing.
+  bool device = false;
 };
 
 // Font definition with metrics

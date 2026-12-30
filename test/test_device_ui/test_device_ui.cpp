@@ -32,6 +32,8 @@ static const char* const HARDWARE = "ESP32-S3 v0.2, 16 MB flash, 8 MB PSRAM, tou
 // And the longest restart line: counts and the last crash (#86).
 static const char* const RESTARTS = "Starts: 1234 power-on, 56 crashes, 78 brownouts - last crash 0x4202c81a, elf 3fa2b1c0";
 
+static const char* const BATTERY = "Display battery: 4.05 V, 100 %, charging";
+
 static Status fullStatus() {
   Status s;
   s.deviceName = "waveshare-touch-lcd-4v3b-a1b2c3";
@@ -135,12 +137,16 @@ void test_signal_bars() {
 // --- The main page
 
 void test_main_page_with_a_project() {
-  const Status s = fullStatus();
+  Status s = fullStatus();
   for (const Screen& sc : SCREENS) {
+    // No round board measures its battery yet; there the third small line would
+    // not fit beside a taken name.
+    s.battery = sc.round ? "" : BATTERY;
     const auto items = layoutMain(s, sc.w, sc.h, sc.round);
     checkLayout(items, sc);
     checkInsideCircle(items, sc);
     TEST_ASSERT_NOT_NULL(find(items, HEADLINE));
+    if (!sc.round) TEST_ASSERT_NOT_NULL(find(items, BATTERY));
     TEST_ASSERT_NULL(find(items, NO_PROJECT_LINE));
     const Item* wifi = find(items, "WiFi");
     TEST_ASSERT_NOT_NULL(wifi);
@@ -156,6 +162,28 @@ void test_main_page_with_a_project() {
     TEST_ASSERT_NOT_NULL(find(items, "Version: fw-2026.11.27.1"));
     TEST_ASSERT_NOT_NULL(find(items, HARDWARE));
     TEST_ASSERT_NOT_NULL(find(items, RESTARTS));
+  }
+}
+
+// The same on the rectangular ones, with every line there is: no entry reaches
+// into the bottom row, neither its buttons nor the version. With the battery's
+// line «Test pattern» did on the PaperS3 (2026-12-30).
+void test_main_page_rectangular_worst_case() {
+  Status s = fullStatus();
+  s.hasProject = false;
+  s.battery = BATTERY;
+  for (const Screen& sc : SCREENS) {
+    if (sc.round) continue;
+    for (bool taken : {false, true}) {
+      s.nameTaken = taken;
+      const auto items = layoutMain(s, sc.w, sc.h, sc.round);
+      checkLayout(items, sc);
+      const Item* last = find(items, "Test pattern");
+      const Item* version = find(items, "Version: fw-2026.11.27.1");
+      TEST_ASSERT_NOT_NULL(last);
+      TEST_ASSERT_NOT_NULL(version);
+      TEST_ASSERT_LESS_OR_EQUAL(version->y, last->y + last->h);
+    }
   }
 }
 
@@ -924,6 +952,7 @@ int main(int, char**) {
   RUN_TEST(test_mqtt_lines);
   RUN_TEST(test_signal_bars);
   RUN_TEST(test_main_page_with_a_project);
+  RUN_TEST(test_main_page_rectangular_worst_case);
   RUN_TEST(test_main_page_round_worst_case);
   RUN_TEST(test_main_page_with_no_project_and_no_wifi);
   RUN_TEST(test_frame_band);
